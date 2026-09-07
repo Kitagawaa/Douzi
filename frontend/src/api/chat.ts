@@ -1,9 +1,4 @@
-import type { ChatRequest } from '../types/chat'
-
-interface ChatChunk {
-  delta?: string
-  message?: string
-}
+import type { ChatRequest, ChatStreamEvent } from '../types/chat'
 
 function readFrame(frame: string): { event: string; data: string } {
   let event = 'message'
@@ -23,7 +18,7 @@ function readFrame(frame: string): { event: string; data: string } {
 
 export async function streamChat(
   request: ChatRequest,
-  onDelta: (text: string) => void,
+  onEvent: (event: ChatStreamEvent) => void,
 ): Promise<void> {
   const response = await fetch('/api/chat', {
     method: 'POST',
@@ -51,14 +46,18 @@ export async function streamChat(
       if (!frame.trim()) continue
 
       const { event, data } = readFrame(frame)
-      if (data === '[DONE]') return
       if (!data) continue
 
-      const chunk = JSON.parse(data) as ChatChunk
       if (event === 'error') {
-        throw new Error(chunk.message || '模型调用失败，请稍后重试。')
+        const error = JSON.parse(data) as { message?: string }
+        throw new Error(error.message || '模型调用失败，请稍后重试。')
       }
-      if (chunk.delta) onDelta(chunk.delta)
+      const chunk = JSON.parse(data) as ChatStreamEvent
+      onEvent(chunk)
+      if (chunk.event === 'done') {
+        await reader.cancel()
+        return
+      }
     }
 
     if (done) return

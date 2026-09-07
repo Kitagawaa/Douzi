@@ -22,3 +22,17 @@ def test_after_sales_extract_prompt_includes_user_text() -> None:
 
     assert isinstance(messages[0], SystemMessage)
     assert messages[1] == HumanMessage("我要退款")
+
+
+def test_customer_service_prompt_includes_logistics_tool_rules() -> None:
+    messages = CUSTOMER_SERVICE_PROMPT.format_messages(
+        history=[HumanMessage("订单 1001 的物流到哪了？")],
+    )
+    system_prompt = messages[0].content
+
+    assert "使用物流查询工具 query_logistics" in system_prompt
+    assert "缺少订单号时，先向用户询问订单号，不要猜测" in system_prompt
+    assert "只能依据工具结果回答，不得编造工具没有提供的信息" in system_prompt
+    assert "Mock" in system_prompt
+    assert "不代表真实物流状态" in system_prompt
+    assert "当前无法查询真实订单或物流信息" not in system_prompt

@@ -28,9 +28,9 @@ def read_sse_text(response_text: str) -> str:
             continue
 
         data = frame.removeprefix("data: ")
-        if data == "[DONE]":
-            continue
-        parts.append(json.loads(data)["delta"])
+        event = json.loads(data)
+        if event["event"] == "delta":
+            parts.append(event["text"])
 
     return "".join(parts)
 
@@ -57,6 +57,6 @@ def test_live_chat_streams_and_remembers_history() -> None:
 
     assert first_response.status_code == 200
     assert second_response.status_code == 200
-    assert "data: [DONE]" in first_response.text
-    assert "data: [DONE]" in second_response.text
+    assert 'data: {"event": "done"}' in first_response.text
+    assert 'data: {"event": "done"}' in second_response.text
     assert memory_code in read_sse_text(second_response.text)

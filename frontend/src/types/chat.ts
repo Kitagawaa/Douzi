@@ -1,10 +1,21 @@
 export type ChatRole = 'user' | 'assistant'
 
+export interface ChatTool {
+  name: string
+  label: string
+}
+
+export type ChatStreamEvent =
+  | ({ event: 'tool' } & ChatTool)
+  | { event: 'delta'; text: string }
+  | { event: 'done' }
+
 export interface ChatMessage {
   id: string
   role: ChatRole
   content: string
   isError?: boolean
+  tool?: ChatTool
 }
 
 export interface ChatRequest {

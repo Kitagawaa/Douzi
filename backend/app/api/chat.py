@@ -7,7 +7,8 @@ from fastapi.responses import StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.core.llm import create_chat_model
+from app.core.agent import stream_agent_reply
+from app.core.llm import get_chat_model
 from app.core.memory import SessionStore, trim_history
 from app.core.prompts import CUSTOMER_SERVICE_PROMPT
 from app.schemas.chat import ChatRequest
@@ -21,7 +22,7 @@ store = SessionStore()
 @router.post("/chat")
 async def chat(
     req: ChatRequest,
-    model: BaseChatModel = Depends(create_chat_model),
+    model: BaseChatModel = Depends(get_chat_model),
 ) -> StreamingResponse:
     """流式返回带有会话历史的客服回答。"""
     history = [
@@ -35,16 +36,18 @@ async def chat(
         answer_parts: list[str] = []
 
         try:
-            # 向模型发送消息，并以流式的方式接收模型的回复
-            async for chunk in model.astream(messages):
-                # 接收模型返回的一段一段 chunk 并赋值给 text
-                if text := chunk.text:
-                    # 把每个 text 追加 answer_parts 的列表中
-                    answer_parts.append(text)
-                    # 把 Python 字典转换成 JSON 字符串
-                    data = json.dumps({"delta": text}, ensure_ascii=False)
-                    # 把当前 JSON 包装成 SSE 帧并交给 FastAPI。
-                    yield f"data: {data}\n\n"
+            async for event in stream_agent_reply(model, messages):
+                if event["event"] == "delta":
+                    answer_parts.append(event["text"])
+                elif event["event"] == "done":
+                    # 在通知客户端完成之前保存本轮，工具过程消息不进入历史。
+                    store.append(req.session_id, HumanMessage(req.message))
+                    store.append(req.session_id, AIMessage("".join(answer_parts)))
+
+                data = json.dumps(event, ensure_ascii=False)
+                yield f"data: {data}\n\n"
+                if event["event"] == "done":
+                    return
         except Exception:
             logger.exception("模型调用失败")
             data = json.dumps(
@@ -53,9 +56,5 @@ async def chat(
             )
             yield f"event: error\ndata: {data}\n\n"
             return
-
-        store.append(req.session_id, HumanMessage(req.message))
-        store.append(req.session_id, AIMessage("".join(answer_parts)))
-        yield "data: [DONE]\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
