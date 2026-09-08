@@ -4,7 +4,8 @@ from typing import Literal, TypedDict
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
-from app.tools.business import query_logistics
+from app.tools.engine import execute_tool_calls
+from app.tools.registry import get_all_tools, get_tool_spec
 
 
 class AgentEvent(TypedDict, total=False):
@@ -21,10 +22,7 @@ async def stream_agent_reply(
     messages: list[BaseMessage],
 ) -> AsyncIterator[AgentEvent]:
     """执行一次工具选择，并流式生成最终回答。"""
-    model_with_tools = model.bind_tools(
-        [query_logistics],
-        parallel_tool_calls=False, # 表示不允许模型一次申请多个并行工具。
-    )
+    model_with_tools = model.bind_tools(get_all_tools())
     # 让模型判断是否调用工具
     ai_message = await model_with_tools.ainvoke(messages)
 
@@ -34,15 +32,18 @@ async def stream_agent_reply(
         yield {"event": "done"}
         return
 
-    tool_call = ai_message.tool_calls[0]
-    yield {
-        "event": "tool",
-        "name": tool_call["name"],
-        "label": "查询物流",
-    }
-
-    tool_message = await query_logistics.ainvoke(tool_call)
-    final_messages = [*messages, ai_message, tool_message]
+    for tool_call in ai_message.tool_calls:
+        # 获取目标工具的相关配置
+        spec = get_tool_spec(tool_call["name"])
+        yield {
+            "event": "tool",
+            "name": tool_call["name"],
+            "label": spec.label if spec else "未知工具",
+        }
+    # 异步执行工具调用
+    tool_runs = await execute_tool_calls(ai_message.tool_calls)
+    tool_messages = [run.tool_message for run in tool_runs]
+    final_messages = [*messages, ai_message, *tool_messages]
 
     async for chunk in model.astream(final_messages):
         if text := chunk.text:

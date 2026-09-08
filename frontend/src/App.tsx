@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 
 import { streamChat } from './api/chat'
+import { applyChatEvent } from './api/chat-message'
 import { MessageContent } from './components/MessageContent'
 import type { ChatMessage } from './types/chat'
 
@@ -66,10 +67,7 @@ function App() {
           setMessages((current) =>
             current.map((item) => {
               if (item.id !== assistantMessageId) return item
-              if (event.event === 'tool') {
-                return { ...item, tool: { name: event.name, label: event.label } }
-              }
-              return { ...item, content: item.content + event.text }
+              return applyChatEvent(item, event)
             }),
           )
         },
@@ -114,14 +112,14 @@ function App() {
               key={message.id}
             >
               <div className="message-body">
-                {message.role === 'assistant' && message.tool && (
-                  <span className="tool-badge">
+                {message.role === 'assistant' && message.tools?.map((tool, index) => (
+                  <span className="tool-badge" key={`${tool.name}-${index}`}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                       <path d="m3 7 9-4 9 4v10l-9 4-9-4V7Z M3 7l9 4 9-4 M12 11v10 M7.5 5l9 4" />
                     </svg>
-                    {message.tool.label}
+                    {tool.label}
                   </span>
-                )}
+                ))}
                 {message.content ? (
                   message.role === 'assistant'
                     ? <MessageContent content={message.content} />

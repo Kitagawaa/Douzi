@@ -130,3 +130,5 @@ button, textarea { font: inherit; }
   .composer-hint { display: none; }
   .welcome { padding-bottom: 40px; }
 }
+
+.tool-badge + .tool-badge { margin-left: 6px; }

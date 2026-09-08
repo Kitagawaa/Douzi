@@ -15,7 +15,7 @@ export interface ChatMessage {
   role: ChatRole
   content: string
   isError?: boolean
-  tool?: ChatTool
+  tools?: ChatTool[]
 }
 
 export interface ChatRequest {

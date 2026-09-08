@@ -23,8 +23,11 @@ class FakeModel:
     def __init__(self, first_response: AIMessage) -> None:
         self.first_response = first_response
         self.final_messages: list = []
+        self.bind_calls = 0
 
     def bind_tools(self, tools: list, **kwargs: object) -> FakeBoundModel:
+        self.bind_calls += 1
+        self.bound_names = [tool.name for tool in tools]
         return FakeBoundModel(self.first_response)
 
     async def astream(self, messages: list) -> AsyncIterator[AIMessageChunk]:
@@ -85,3 +88,19 @@ async def test_agent_executes_logistics_tool_and_returns_streamed_answer() -> No
     assert isinstance(model.final_messages[-1], ToolMessage)
     assert model.final_messages[-1].tool_call_id == "call_test_1"
     assert "上海转运中心" in model.final_messages[-1].content
+
+
+@pytest.mark.anyio
+async def test_agent_handles_all_calls_and_feeds_errors_back() -> None:
+    model = FakeModel(AIMessage(content="", tool_calls=[
+        {"name": "query_order", "args": {"order_id": "1001"}, "id": "a", "type": "tool_call"},
+        {"name": "query_product", "args": {"product_name": "猫爬架"}, "id": "b", "type": "tool_call"},
+        {"name": "missing", "args": {}, "id": "c", "type": "tool_call"},
+    ]))
+    events = await collect_events(model)
+    assert set(model.bound_names) == {"query_order", "query_product", "query_logistics"}
+    assert [e["label"] for e in events if e["event"] == "tool"] == ["查询订单", "查询商品", "未知工具"]
+    results = model.final_messages[2:]
+    assert [m.tool_call_id for m in results] == ["a", "b", "c"]
+    assert results[-1].status == "error"
+    assert events[-1] == {"event": "done"}

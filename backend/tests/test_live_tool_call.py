@@ -9,7 +9,7 @@ from langchain_core.messages import HumanMessage
 from app.api.chat import store
 from app.core.llm import get_chat_model
 from app.core.prompts import CUSTOMER_SERVICE_PROMPT
-from app.tools.business import query_logistics
+from app.tools.registry import get_all_tools
 from main import app
 
 
@@ -23,19 +23,24 @@ pytestmark = [
 
 
 @pytest.mark.anyio
-async def test_live_model_returns_standard_logistics_tool_call() -> None:
+@pytest.mark.parametrize("question,name,args", [
+    ("订单 1001 的物流到哪了？", "query_logistics", {"order_id": "1001"}),
+    ("请查订单 1001 的金额和下单时间。", "query_order", {"order_id": "1001"}),
+    ("猫爬架的价格、库存和规格是什么？", "query_product", {"product_name": "猫爬架"}),
+])
+async def test_live_model_selects_query_tool(question, name, args) -> None:
     messages = CUSTOMER_SERVICE_PROMPT.format_messages(
-        history=[HumanMessage("订单 1001 的物流到哪了？")],
+        history=[HumanMessage(question)],
     )
     response = await get_chat_model().bind_tools(
-        [query_logistics], parallel_tool_calls=False,
+        get_all_tools(), parallel_tool_calls=False,
     ).ainvoke(messages)
 
     assert response.tool_calls, "当前模型未返回标准 tool_calls"
     assert len(response.tool_calls) == 1
     tool_call = response.tool_calls[0]
-    assert tool_call["name"] == "query_logistics"
-    assert tool_call["args"]["order_id"] == "1001"
+    assert tool_call["name"] == name
+    assert tool_call["args"] == args
     assert tool_call["id"]
 
 
