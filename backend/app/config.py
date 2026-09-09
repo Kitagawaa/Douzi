@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     chat_api_key: str
     chat_base_url: str = "https://api.siliconflow.cn/v1"
     chat_model: str = "deepseek-ai/DeepSeek-V4-Flash"
+    database_url: str = "postgresql+asyncpg://douzi:douzi@localhost:5432/douzi"
 
 
 settings = Settings()

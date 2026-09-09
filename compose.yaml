@@ -1,10 +1,32 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: douzi
+      POSTGRES_USER: douzi
+      POSTGRES_PASSWORD: douzi
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U douzi -d douzi"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   backend:
     build: ./backend
     env_file:
       - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://douzi:douzi@postgres:5432/douzi
     ports:
       - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   frontend:
     build: ./frontend
@@ -14,3 +36,6 @@ services:
       - "3000:5173"
     depends_on:
       - backend
+
+volumes:
+  postgres_data:

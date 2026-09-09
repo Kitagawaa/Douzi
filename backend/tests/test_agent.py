@@ -71,16 +71,22 @@ async def test_agent_executes_logistics_tool_and_returns_streamed_answer() -> No
 
     events = await collect_events(model)
 
-    assert events == [
-        {
-            "event": "tool",
-            "name": "query_logistics",
-            "label": "查询物流",
-        },
-        {"event": "delta", "text": "订单 1001 正在运输中，"},
-        {"event": "delta", "text": "目前位于上海转运中心。"},
-        {"event": "done"},
+    assert [event["event"] for event in events] == [
+        "assistant_tool_calls",
+        "tool",
+        "tool_result",
+        "delta",
+        "delta",
+        "done",
     ]
+    assert events[0]["message"].tool_calls[0]["name"] == "query_logistics"
+    assert events[1] == {
+        "event": "tool",
+        "name": "query_logistics",
+        "label": "查询物流",
+    }
+    assert isinstance(events[2]["message"], ToolMessage)
+    assert events[2]["message"].tool_call_id == "call_test_1"
     assert isinstance(model.final_messages[0], HumanMessage)
     assert model.final_messages[0].content == "订单 1001 的物流到哪了？"
     assert isinstance(model.final_messages[1], AIMessage)
@@ -100,6 +106,7 @@ async def test_agent_handles_all_calls_and_feeds_errors_back() -> None:
     events = await collect_events(model)
     assert set(model.bound_names) == {"query_order", "query_product", "query_logistics"}
     assert [e["label"] for e in events if e["event"] == "tool"] == ["查询订单", "查询商品", "未知工具"]
+    assert len([e for e in events if e["event"] == "tool_result"]) == 3
     results = model.final_messages[2:]
     assert [m.tool_call_id for m in results] == ["a", "b", "c"]
     assert results[-1].status == "error"

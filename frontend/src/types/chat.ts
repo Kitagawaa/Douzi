@@ -6,6 +6,7 @@ export interface ChatTool {
 }
 
 export type ChatStreamEvent =
+  | { event: 'conversation'; conversation_id: number }
   | ({ event: 'tool' } & ChatTool)
   | { event: 'delta'; text: string }
   | { event: 'done' }
@@ -19,6 +20,7 @@ export interface ChatMessage {
 }
 
 export interface ChatRequest {
-  session_id: string
+  user_id: string
+  conversation_id: number | null
   message: string
 }

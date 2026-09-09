@@ -2,26 +2,20 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 
 import { streamChat } from './api/chat'
 import { applyChatEvent } from './api/chat-message'
+import {
+  getConversationId,
+  getOrCreateUserId,
+  saveConversationId,
+} from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
 import type { ChatMessage } from './types/chat'
 
-
-const SESSION_KEY = 'douzi-session-id'
 
 function ServiceIcon() {
   return <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
     <path d="M7 17v-3a9 9 0 0 1 18 0v3M7 16H5v7h5v-7H7Zm18 0h2v7h-5v-7h3Zm0 7c0 4-4 5-8 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     <path d="M15 27h3" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
   </svg>
-}
-
-function getSessionId(): string {
-  const savedSessionId = sessionStorage.getItem(SESSION_KEY)
-  if (savedSessionId) return savedSessionId
-
-  const sessionId = crypto.randomUUID()
-  sessionStorage.setItem(SESSION_KEY, sessionId)
-  return sessionId
 }
 
 function App() {
@@ -35,7 +29,8 @@ function App() {
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
   const messageListRef = useRef<HTMLDivElement>(null)
-  const sessionId = useRef(getSessionId())
+  const userId = useRef(getOrCreateUserId(localStorage, () => crypto.randomUUID()))
+  const conversationId = useRef(getConversationId(localStorage))
 
   useEffect(() => {
     const messageList = messageListRef.current
@@ -58,8 +53,17 @@ function App() {
 
     try {
       await streamChat(
-        { session_id: sessionId.current, message },
+        {
+          user_id: userId.current,
+          conversation_id: conversationId.current,
+          message,
+        },
         (event) => {
+          if (event.event === 'conversation') {
+            conversationId.current = event.conversation_id
+            saveConversationId(localStorage, event.conversation_id)
+            return
+          }
           if (event.event === 'done') {
             setIsSending(false)
             return

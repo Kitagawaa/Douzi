@@ -35,25 +35,37 @@ def read_sse_text(response_text: str) -> str:
     return "".join(parts)
 
 
+def read_conversation_id(response_text: str) -> int:
+    for frame in response_text.split("\n\n"):
+        if frame.startswith("data: "):
+            event = json.loads(frame.removeprefix("data: "))
+            if event["event"] == "conversation":
+                return event["conversation_id"]
+    raise AssertionError("响应中缺少 conversation 事件")
+
+
 def test_live_chat_streams_and_remembers_history() -> None:
-    client = TestClient(app)
-    session_id = str(uuid4())
+    user_id = str(uuid4())
     memory_code = f"DOUZI-{uuid4().hex[:8]}"
 
-    first_response = client.post(
-        "/api/chat",
-        json={
-            "session_id": session_id,
-            "message": f"请记住验证码 {memory_code}，只回复收到。",
-        },
-    )
-    second_response = client.post(
-        "/api/chat",
-        json={
-            "session_id": session_id,
-            "message": "我刚才的验证码是什么？只回复验证码。",
-        },
-    )
+    with TestClient(app) as client:
+        first_response = client.post(
+            "/api/chat",
+            json={
+                "user_id": user_id,
+                "conversation_id": None,
+                "message": f"请记住验证码 {memory_code}，只回复收到。",
+            },
+        )
+        conversation_id = read_conversation_id(first_response.text)
+        second_response = client.post(
+            "/api/chat",
+            json={
+                "user_id": user_id,
+                "conversation_id": conversation_id,
+                "message": "我刚才的验证码是什么？只回复验证码。",
+            },
+        )
 
     assert first_response.status_code == 200
     assert second_response.status_code == 200

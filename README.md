@@ -5,14 +5,25 @@
 当前已实现：
 
 - SSE 流式客服对话
-- 服务端内存会话历史
+- PostgreSQL 会话与消息持久化
+- 30 分钟内续聊，超时后自动创建新会话
 - Token 预算裁剪
+- 订单、商品和物流工具调用及完整轨迹持久化
 - 售后信息结构化提取
 - 单元测试和真实模型评估
 
 ## 本地启动
 
-### 后端
+### 1. 启动 PostgreSQL
+
+安装并启动 Docker Desktop，然后在项目根目录运行：
+
+```powershell
+docker compose up -d postgres
+docker compose ps
+```
+
+`postgres` 显示为 `healthy` 后初始化数据库：
 
 ```powershell
 conda activate douzi
@@ -20,6 +31,14 @@ cd backend
 pip install -r requirements.txt
 Copy-Item .env.example .env
 # 在 .env 中填写 CHAT_API_KEY
+python -m alembic upgrade head
+```
+
+### 2. 启动后端
+
+```powershell
+conda activate douzi
+cd backend
 python main.py
 ```
 
@@ -33,7 +52,7 @@ Swagger 接口文档：`http://127.0.0.1:8000/docs`
 - `POST /api/extract`：售后信息结构化提取
 - `GET /api/health`：健康检查
 
-### 前端
+### 3. 启动前端
 
 另开一个终端：
 
@@ -45,24 +64,26 @@ npm run dev
 
 前端地址：`http://localhost:5173`
 
-## Docker
-
-安装 Docker 后，可以在项目根目录运行：
-
-```powershell
-docker compose up --build
-```
-
-容器中的前端地址：`http://localhost:3000`
-
 ## 测试
 
 ```powershell
+conda activate douzi
 cd backend
-python -m pytest
+python -m pytest -m "not live" -p no:cacheprovider
+
+cd ..\frontend
+node --test tests/*.test.mjs
+npm run build
+npm run lint
 ```
 
 普通测试使用 Fake 模型，不会调用真实 LLM。
+
+查看数据库表：
+
+```powershell
+docker exec -it douzi-postgres-1 psql -U douzi -d douzi -c "\dt"
+```
 
 ## 结构化提取评估
 

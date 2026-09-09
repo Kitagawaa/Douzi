@@ -18,22 +18,3 @@ def trim_history(
         start_on="human",
         allow_partial=False,
     )
-
-
-class SessionStore:
-    """按会话编号在内存中保存消息。"""
-
-    def __init__(self) -> None:
-        self._sessions: dict[str, list[BaseMessage]] = {}
-
-    def get(self, session_id: str) -> list[BaseMessage]:
-        """获取一份会话历史副本。"""
-        return list(self._sessions.get(session_id, []))
-
-    def append(self, session_id: str, message: BaseMessage) -> None:
-        """向会话末尾添加一条消息。"""
-        self._sessions.setdefault(session_id, []).append(message)
-
-    def clear(self, session_id: str) -> None:
-        """清空指定会话。"""
-        self._sessions.pop(session_id, None)

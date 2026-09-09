@@ -2,19 +2,26 @@ from collections.abc import AsyncIterator
 from typing import Literal, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from app.tools.engine import execute_tool_calls
 from app.tools.registry import get_all_tools, get_tool_spec
 
 
 class AgentEvent(TypedDict, total=False):
-    """Agent 向接口层发出的事件。"""
+    """Agent 向聊天服务发出的事件。"""
 
-    event: Literal["tool", "delta", "done"]
+    event: Literal[
+        "assistant_tool_calls",
+        "tool",
+        "tool_result",
+        "delta",
+        "done",
+    ]
     name: str
     label: str
     text: str
+    message: AIMessage | ToolMessage
 
 
 async def stream_agent_reply(
@@ -32,6 +39,9 @@ async def stream_agent_reply(
         yield {"event": "done"}
         return
 
+    # 交给上层保存模型发出的完整工具调用申请。
+    yield {"event": "assistant_tool_calls", "message": ai_message}
+
     for tool_call in ai_message.tool_calls:
         # 获取目标工具的相关配置
         spec = get_tool_spec(tool_call["name"])
@@ -43,6 +53,9 @@ async def stream_agent_reply(
     # 异步执行工具调用
     tool_runs = await execute_tool_calls(ai_message.tool_calls)
     tool_messages = [run.tool_message for run in tool_runs]
+    for tool_message in tool_messages:
+        # 交给上层保存每个工具调用对应的执行结果。
+        yield {"event": "tool_result", "message": tool_message}
     final_messages = [*messages, ai_message, *tool_messages]
 
     async for chunk in model.astream(final_messages):
