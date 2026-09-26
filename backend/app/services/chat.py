@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.core.agent import stream_agent_reply
 from app.core.memory import trim_history
 from app.core.prompts import CUSTOMER_SERVICE_PROMPT
-from app.db import repository
+from app.db import conversation_repository
 from app.db.models import Message
 
 
@@ -39,14 +39,14 @@ async def stream_chat(
     model: BaseChatModel,
 ) -> AsyncIterator[ChatEvent]:
     """处理一次聊天，并依次返回会话、工具和回答事件。"""
-    conversation = await repository.resolve_conversation(user_id, conversation_id)
-    stored_messages = await repository.list_messages(conversation.id)
+    conversation = await conversation_repository.resolve_conversation(user_id, conversation_id)
+    stored_messages = await conversation_repository.list_messages(conversation.id)
     history = trim_history([
         *_to_chat_history(stored_messages),
         HumanMessage(message),
     ])
     model_messages = CUSTOMER_SERVICE_PROMPT.format_messages(history=history)
-    await repository.add_message(conversation.id, "user", message)
+    await conversation_repository.add_message(conversation.id, "user", message)
 
     yield {"event": "conversation", "conversation_id": conversation.id}
 
@@ -54,7 +54,7 @@ async def stream_chat(
     async for event in stream_agent_reply(model, model_messages):
         if event["event"] == "assistant_tool_calls":
             ai_message = event["message"]
-            await repository.add_message(
+            await conversation_repository.add_message(
                 conversation.id,
                 "assistant",
                 ai_message.content or None,
@@ -63,7 +63,7 @@ async def stream_chat(
             continue
         if event["event"] == "tool_result":
             tool_message = event["message"]
-            await repository.add_message(
+            await conversation_repository.add_message(
                 conversation.id,
                 "tool",
                 tool_message.content,
@@ -73,7 +73,7 @@ async def stream_chat(
         if event["event"] == "delta":
             answer_parts.append(event["text"])
         elif event["event"] == "done":
-            await repository.add_message(
+            await conversation_repository.add_message(
                 conversation.id,
                 "assistant",
                 "".join(answer_parts),

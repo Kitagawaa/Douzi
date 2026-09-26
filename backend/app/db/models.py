@@ -2,6 +2,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    false,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -123,3 +125,54 @@ class Ticket(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class KnowledgeChunk(Base):
+    """正式知识原文；映射已由 0002 迁移创建的表。"""
+
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (
+        CheckConstraint("vectorize_status IN ('pending', 'done')",
+                        name="ck_knowledge_chunks_vectorize_status"),
+        Index("idx_knowledge_chunks_category", "category"),
+        Index("idx_knowledge_chunks_vectorize_status", "vectorize_status"),
+        {"comment": "知识库 chunk 原文权威源"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, comment='chunk 主键，与 Milvus 集合主键对齐')
+    category: Mapped[str] = mapped_column(String(255), comment='分类或上级标题路径，参与向量化')
+    questions: Mapped[str] = mapped_column(Text, comment='真实问法或章节标题，多个问法用换行分隔，参与向量化')
+    answer: Mapped[str] = mapped_column(Text, comment='正文答案，参与向量化')
+    section_path: Mapped[str | None] = mapped_column(String(512), comment='章节路径，用于溯源，不参与向量化')
+    content_type: Mapped[str | None] = mapped_column(String(32), comment='知识类型，例如 faq、policy、manual')
+    is_key_clause: Mapped[bool] = mapped_column(Boolean, server_default=false(), comment='是否为关键条款')
+    prev_chunk_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("knowledge_chunks.id", name="fk_knowledge_chunks_prev", ondelete="SET NULL"), comment='前一个相邻 chunk 的主键')
+    next_chunk_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("knowledge_chunks.id", name="fk_knowledge_chunks_next", ondelete="SET NULL"), comment='后一个相邻 chunk 的主键')
+    vector_id: Mapped[str | None] = mapped_column(String(64), comment='Milvus knowledge 集合中的主键，写入成功后回填')
+    vectorize_status: Mapped[str] = mapped_column(String(16), server_default="pending", comment='向量化状态：pending 待处理，done 已完成')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), comment='创建时间')
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), comment='最后更新时间')
+
+
+class QaExtractionStaging(Base):
+    """历史对话抽取的候选问答，尚未筛选时不参与在线检索。"""
+
+    __tablename__ = "qa_extraction_staging"
+    __table_args__ = (
+        CheckConstraint("status IN ('extracted', 'kept', 'discarded')",
+                        name="ck_qa_extraction_staging_status"),
+        Index("idx_qa_extraction_staging_batch_no", "batch_no"),
+        Index("idx_qa_extraction_staging_status", "status"),
+        {"comment": "历史客服对话抽取问答的离线暂存表"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, comment='暂存记录主键')
+    batch_no: Mapped[str] = mapped_column(String(64), comment='对话知识抽取批次号')
+    source_ref: Mapped[str | None] = mapped_column(String(255), comment='来源会话或导出文件标识')
+    question: Mapped[str] = mapped_column(Text, comment='LLM 从历史对话中抽取的问题')
+    answer: Mapped[str] = mapped_column(Text, comment='LLM 从历史对话中抽取的答案')
+    status: Mapped[str] = mapped_column(String(16), server_default="extracted", comment='候选状态：extracted、kept 或 discarded')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), comment='抽取写入时间')

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from app.core.llm import get_chat_model
-from app.db import repository
+from app.db import conversation_repository
 from app.schemas.chat import ChatRequest
 from main import app
 
@@ -48,9 +48,9 @@ class FakeRepository:
 @pytest.fixture(autouse=True)
 def fake_repository(monkeypatch) -> FakeRepository:
     fake = FakeRepository()
-    monkeypatch.setattr(repository, "resolve_conversation", fake.resolve_conversation)
-    monkeypatch.setattr(repository, "list_messages", fake.list_messages)
-    monkeypatch.setattr(repository, "add_message", fake.add_message)
+    monkeypatch.setattr(conversation_repository, "resolve_conversation", fake.resolve_conversation)
+    monkeypatch.setattr(conversation_repository, "list_messages", fake.list_messages)
+    monkeypatch.setattr(conversation_repository, "add_message", fake.add_message)
     return fake
 
 

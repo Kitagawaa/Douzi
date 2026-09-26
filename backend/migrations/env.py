@@ -9,7 +9,7 @@ from alembic import context
 
 from app.config import settings
 from app.db.base import Base
-import app.db.models  # 导入模型，使三张表注册到 Base.metadata。
+import app.db.models  # 导入模型，将业务表和知识库表注册到 Base.metadata。
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

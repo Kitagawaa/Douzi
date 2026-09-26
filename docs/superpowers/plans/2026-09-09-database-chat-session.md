@@ -26,8 +26,8 @@
 ### Task 1：会话生命周期 Repository
 
 **Files:**
-- Modify: `backend/app/db/repository.py`
-- Test: `backend/tests/test_repository.py`
+- Modify: `backend/app/db/conversation_repository.py`
+- Test: `backend/tests/test_conversation_repository.py`
 
 **Interfaces:**
 - Produces: `resolve_conversation(user_id: str, conversation_id: int | None) -> Conversation`
@@ -40,7 +40,7 @@
 - [x] **Step 2: 运行测试并确认失败**
 
 ```powershell
-python -m pytest backend/tests/test_repository.py -v -p no:cacheprovider
+python -m pytest backend/tests/test_conversation_repository.py -v -p no:cacheprovider
 ```
 
 预期：因 `resolve_conversation` 尚不存在而失败。
@@ -180,7 +180,7 @@ npm run lint
 ### Task 5：真实数据库验收
 
 **Files:**
-- Test: `backend/tests/test_repository.py`
+- Test: `backend/tests/test_conversation_repository.py`
 - Modify: `README.md`（只补充本地验证命令）
 
 - [x] **Step 1: 运行全量离线测试**

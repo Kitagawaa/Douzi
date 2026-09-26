@@ -4,7 +4,7 @@ from secrets import token_hex
 from sqlalchemy import select
 
 from app.db.models import Conversation, Message, Ticket
-from app.db.session import async_session_factory
+from app.db.session import get_session
 
 
 CONVERSATION_TIMEOUT = timedelta(minutes=30)
@@ -13,20 +13,20 @@ CONVERSATION_TIMEOUT = timedelta(minutes=30)
 async def create_conversation(user_id: str) -> Conversation:
     """创建一条客服会话。"""
     conversation = Conversation(user_id=user_id)
-    async with async_session_factory.begin() as session:
+    async with get_session() as session:
         session.add(conversation)
     return conversation
 
 
 async def get_conversation(conversation_id: int) -> Conversation | None:
     """根据会话编号查询会话。"""
-    async with async_session_factory() as session:
+    async with get_session() as session:
         return await session.get(Conversation, conversation_id)
 
 
 async def touch_conversation(conversation_id: int) -> None:
     """刷新会话的最后活动时间。"""
-    async with async_session_factory.begin() as session:
+    async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
         if conversation is None:
             raise ValueError(f"会话不存在：{conversation_id}")
@@ -40,7 +40,7 @@ async def resolve_conversation(
     """沿用有效会话，或关闭超时会话并创建新会话。"""
     now = datetime.now(UTC)
 
-    async with async_session_factory.begin() as session:
+    async with get_session() as session:
         conversation = None
         if conversation_id is not None:
             conversation = await session.get(
@@ -85,7 +85,7 @@ async def add_message(
         tool_calls=tool_calls,
         tool_call_id=tool_call_id,
     )
-    async with async_session_factory.begin() as session:
+    async with get_session() as session:
         session.add(message)
     return message
 
@@ -97,7 +97,7 @@ async def list_messages(conversation_id: int) -> list[Message]:
         .where(Message.conversation_id == conversation_id)
         .order_by(Message.id)
     )
-    async with async_session_factory() as session:
+    async with get_session() as session:
         result = await session.scalars(statement)
         return list(result)
 
@@ -114,7 +114,7 @@ async def create_ticket(
     ticket_type: str,
 ) -> Ticket:
     """创建工单，并在同一事务中把会话标记为已转人工。"""
-    async with async_session_factory.begin() as session:
+    async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
         if conversation is None:
             raise ValueError(f"会话不存在：{conversation_id}")
@@ -133,5 +133,5 @@ async def create_ticket(
 
 async def get_ticket(ticket_no: str) -> Ticket | None:
     """根据工单编号查询工单。"""
-    async with async_session_factory() as session:
+    async with get_session() as session:
         return await session.get(Ticket, ticket_no)

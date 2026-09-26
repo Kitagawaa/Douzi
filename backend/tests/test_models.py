@@ -4,8 +4,10 @@ from app.db.base import Base
 from app.db.models import Conversation, Message, Ticket
 
 
-def test_metadata_contains_the_three_initial_tables() -> None:
-    assert set(Base.metadata.tables) == {"conversations", "messages", "tickets"}
+def test_metadata_contains_business_and_knowledge_tables() -> None:
+    assert set(Base.metadata.tables) == {
+        "conversations", "messages", "tickets", "knowledge_chunks", "qa_extraction_staging",
+    }
 
 
 def test_message_preserves_tool_call_protocol_fields() -> None:
@@ -22,4 +24,3 @@ def test_message_preserves_tool_call_protocol_fields() -> None:
 def test_ticket_number_is_the_ticket_primary_key() -> None:
     assert Ticket.__table__.primary_key.columns.keys() == ["ticket_no"]
     assert Conversation.__table__.c.id.primary_key is True
-
