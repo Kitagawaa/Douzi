@@ -35,15 +35,21 @@ def ensure_collection(client: MilvusClient, collection: str = COLLECTION) -> Non
     """创建并加载集合；已有集合只检查，不自动删除或改变结构。"""
     if settings.embed_dimensions != DIM:
         raise ValueError(f"知识库要求 {DIM} 维，请检查 Embedding 配置。")
+    # 集合类似一张表：不存在时才定义结构并创建，已存在则跳过创建。
     if not client.has_collection(collection, timeout=TIMEOUT):
+        # schema 只是字段设计图；ID 由 PostgreSQL 提供，不接收未定义字段。
         schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
         # 主键沿用 PostgreSQL 的知识块 ID，重跑 upsert 时覆盖同一条记录。
         schema.add_field("id", DataType.INT64, is_primary=True)
+        # 每块知识对应一个 1024 维向量。
         schema.add_field("vector", DataType.FLOAT_VECTOR, dim=DIM)
+        # 为标题、正文、分类和来源信息逐个定义文本字段。
         for name, length in TEXT_FIELDS.items():
             schema.add_field(name, DataType.VARCHAR, max_length=length)
+        # 配置 vector 的余弦相似度索引；此时还没有写入知识数据。
         indexes = client.prepare_index_params()
         indexes.add_index("vector", index_type="AUTOINDEX", metric_type="COSINE")
+        # 到这里才真正向 Milvus 创建集合，使用上面的字段和索引配置。
         client.create_collection(
             collection, schema=schema, index_params=indexes,
             consistency_level="Strong", timeout=TIMEOUT,

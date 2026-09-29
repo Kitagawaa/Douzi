@@ -1,0 +1,50 @@
+"""将 PostgreSQL 中待处理的知识块分批向量化并写入 Milvus。"""
+
+import asyncio
+
+from app.core import embeddings
+from app.db import knowledge_repository
+from app.knowledge_base import milvus_client
+
+
+def _upsert_batch(rows: list[dict]) -> None:
+    """同步 Milvus SDK 操作在同一个工作线程内创建并关闭客户端。"""
+    client = milvus_client.get_client()
+    try:
+        milvus_client.ensure_collection(client)
+        milvus_client.upsert_vectors(client, rows)
+    finally:
+        client.close()
+
+
+async def vectorize_pending(batch_size: int = 100) -> int:
+    """逐批处理 pending；失败立即退出，已回填 done 的块保持完成。"""
+    if batch_size < 1:
+        raise ValueError("batch_size 必须大于 0。")
+
+    completed = 0
+    while True:
+        chunks = await knowledge_repository.list_pending_chunks(limit=batch_size)
+        if not chunks:
+            return completed
+
+        texts = [f"{chunk.category}\n{chunk.questions}\n{chunk.answer}" for chunk in chunks]
+        vectors = await embeddings.embed_texts(texts)
+        rows = [
+            {
+                "id": chunk.id,
+                "vector": vector,
+                "question": chunk.questions,
+                "answer": chunk.answer,
+                "category": chunk.category,
+                "section_path": chunk.section_path or "",
+                "content_type": chunk.content_type or "",
+            }
+            for chunk, vector in zip(chunks, vectors, strict=True)
+        ]
+        await asyncio.to_thread(_upsert_batch, rows)
+
+        # 每块独立提交：中途失败时，已经完成的记录不回滚。
+        for chunk in chunks:
+            await knowledge_repository.mark_chunk_vectorized(chunk.id)
+            completed += 1

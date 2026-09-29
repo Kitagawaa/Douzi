@@ -81,3 +81,22 @@ async def test_set_chunk_neighbors_updates_existing_row():
         second = await session.get(KnowledgeChunk, second_id)
         assert (first.prev_chunk_id, first.next_chunk_id) == (None, second_id)
         assert (second.prev_chunk_id, second.next_chunk_id) == (first_id, None)
+
+
+@pytest.mark.anyio
+async def test_pending_chunks_are_ordered_and_marked_one_at_a_time():
+    chunk = Chunk("售后政策", "退款", "可以退款。", "售后政策 / 退款", "policy")
+    ids = [await knowledge_repository.insert_knowledge_chunk(chunk) for _ in range(3)]
+
+    assert [row.id for row in await knowledge_repository.list_pending_chunks(limit=2)] == ids[:2]
+    assert await knowledge_repository.count_pending_chunks() == 3
+
+    await knowledge_repository.mark_chunk_vectorized(ids[0])
+
+    assert [row.id for row in await knowledge_repository.list_pending_chunks(limit=2)] == ids[1:]
+    assert await knowledge_repository.count_pending_chunks() == 2
+    async with database.get_session() as session:
+        first = await session.get(KnowledgeChunk, ids[0])
+        second = await session.get(KnowledgeChunk, ids[1])
+        assert (first.vector_id, first.vectorize_status) == (str(ids[0]), "done")
+        assert (second.vector_id, second.vectorize_status) == (None, "pending")

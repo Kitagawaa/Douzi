@@ -45,3 +45,37 @@ async def set_chunk_neighbors(chunk_id: int, prev_id: int | None,
             raise ValueError(f"知识块不存在：{chunk_id}")
         row.prev_chunk_id = prev_id
         row.next_chunk_id = next_id
+
+
+async def list_pending_chunks(limit: int = 100) -> list[KnowledgeChunk]:
+    """按 ID 读取最多 limit 个待向量化的知识块。"""
+    if limit < 1:
+        raise ValueError("limit 必须大于 0。")
+    async with get_session() as session:
+        result = await session.scalars(
+            select(KnowledgeChunk)
+            .where(KnowledgeChunk.vectorize_status == "pending")
+            .order_by(KnowledgeChunk.id)
+            .limit(limit)
+        )
+        return list(result)
+
+
+async def count_pending_chunks() -> int:
+    """统计尚未写入 Milvus 的知识块。"""
+    async with get_session() as session:
+        count = await session.scalar(
+            select(func.count(KnowledgeChunk.id))
+            .where(KnowledgeChunk.vectorize_status == "pending")
+        )
+        return count or 0
+
+
+async def mark_chunk_vectorized(chunk_id: int) -> None:
+    """单块回填向量 ID 并标记完成，失败不影响此前已完成的块。"""
+    async with get_session() as session:
+        row = await session.get(KnowledgeChunk, chunk_id)
+        if row is None:
+            raise ValueError(f"知识块不存在：{chunk_id}")
+        row.vector_id = str(chunk_id)
+        row.vectorize_status = "done"

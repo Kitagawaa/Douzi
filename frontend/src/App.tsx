@@ -3,11 +3,14 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { streamChat } from './api/chat'
 import { applyChatEvent } from './api/chat-message'
 import {
+  clearConversationId,
   getConversationId,
   getOrCreateUserId,
   saveConversationId,
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
+import { KnowledgeBasePage } from './components/KnowledgeBasePage'
+import { PageNavigation, type Page } from './components/PageNavigation'
 import type { ChatMessage } from './types/chat'
 
 
@@ -18,14 +21,15 @@ function ServiceIcon() {
   </svg>
 }
 
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  content: '你好，这里是豆子客服，请问有什么可以帮您？',
+}
+
 function App() {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: '你好，我是豆子客服。请问有什么可以帮助你？',
-    },
-  ])
+  const [page, setPage] = useState<Page>(() => window.location.pathname === '/kb' ? 'knowledge' : 'chat')
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE])
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
   const messageListRef = useRef<HTMLDivElement>(null)
@@ -33,9 +37,29 @@ function App() {
   const conversationId = useRef(getConversationId(localStorage))
 
   useEffect(() => {
+    const handlePopState = () => setPage(window.location.pathname === '/kb' ? 'knowledge' : 'chat')
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  useEffect(() => {
     const messageList = messageListRef.current
     if (messageList) messageList.scrollTop = messageList.scrollHeight
-  }, [messages])
+  }, [messages, page])
+
+  function handleNavigate(nextPage: Page) {
+    if (nextPage === page) return
+    window.history.pushState(null, '', nextPage === 'knowledge' ? '/kb' : '/')
+    setPage(nextPage)
+  }
+
+  function handleNewConversation() {
+    if (isSending) return
+    clearConversationId(localStorage)
+    conversationId.current = null
+    setMessages([WELCOME_MESSAGE])
+    setInput('')
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -65,7 +89,6 @@ function App() {
             return
           }
           if (event.event === 'done') {
-            setIsSending(false)
             return
           }
           setMessages((current) =>
@@ -93,24 +116,22 @@ function App() {
 
   return (
     <main className="chat-page">
-      <section className="chat-panel">
+      <div className={`page-workspace${page === 'knowledge' ? ' page-workspace--knowledge' : ''}`}>
+      <PageNavigation page={page} onNavigate={handleNavigate} />
+      {page === 'knowledge' ? <KnowledgeBasePage /> : <section className="chat-panel">
         <header className="chat-header">
           <div className="service-mark"><ServiceIcon /></div>
           <div>
             <h1>豆子客服</h1>
-            <p>订单与售后咨询</p>
           </div>
-          <span className="service-status"><i />在线服务</span>
+          <button className="new-conversation" type="button" onClick={handleNewConversation} disabled={isSending}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            新对话
+          </button>
         </header>
 
-        <div className={`message-list${messages.length === 1 ? ' message-list--welcome' : ''}`} ref={messageListRef} aria-live="polite">
-          {messages.length === 1 && <div className="welcome">
-            <div className="welcome-mark"><ServiceIcon /></div>
-            <span className="welcome-eyebrow">豆子 · 随时为你</span>
-            <h2>有什么可以帮你？</h2>
-            <p>关于订单、物流或售后，<br />把你的问题交给我。</p>
-          </div>}
-          {messages.filter((message) => message.id !== 'welcome').map((message) => (
+        <div className="message-list" ref={messageListRef} aria-live="polite">
+          {messages.map((message) => (
             <article
               className={`message message--${message.role}${message.isError ? ' message--error' : ''}`}
               key={message.id}
@@ -128,7 +149,7 @@ function App() {
                   message.role === 'assistant'
                     ? <MessageContent content={message.content} />
                     : <p className="user-text">{message.content}</p>
-                ) : <p className="thinking">正在思考…</p>}
+                ) : <p className="thinking">正在输入…</p>}
               </div>
             </article>
           ))}
@@ -158,7 +179,8 @@ function App() {
         </form>
         <p className="composer-hint">Enter 发送 · Shift + Enter 换行</p>
         </div>
-      </section>
+      </section>}
+      </div>
     </main>
   )
 }
