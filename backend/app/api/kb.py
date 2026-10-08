@@ -47,8 +47,6 @@ async def upload_markdown(request: Request, filename: str = Query(), content_typ
         return await ingestion.upload_markdown(filename, content_type, request.stream())
     except ingestion.MarkdownTooLargeError as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
-    except FileExistsError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except SQLAlchemyError as exc:

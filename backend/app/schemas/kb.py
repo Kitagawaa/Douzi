@@ -69,7 +69,8 @@ class VectorizeResult(BaseModel):
 class UploadResult(BaseModel):
     source_file: str
     imported: int
-    vectorized: int
+    skipped: int
+    vectorized: int | None
     warning: str | None = None
 
 

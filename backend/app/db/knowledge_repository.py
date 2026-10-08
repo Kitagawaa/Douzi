@@ -1,10 +1,11 @@
 """知识库的 PostgreSQL 读写。"""
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import KnowledgeChunk
 from app.db.session import get_session
-from app.knowledge_base.documents import Chunk
+from app.knowledge_base.documents import Chunk, chunk_fingerprint
 
 
 async def list_knowledge_files() -> list[dict]:
@@ -67,6 +68,16 @@ async def list_vectorized_chunk_ids() -> set[int]:
             select(KnowledgeChunk.id).where(KnowledgeChunk.vectorize_status == "done")
         )
         return set(ids)
+
+
+async def count_vectorized_chunks_by_ids(chunk_ids: list[int]) -> int:
+    """查询指定新增块中已回填 done 的数量，用于失败后的进度反馈。"""
+    if not chunk_ids:
+        return 0
+    async with get_session() as session:
+        return await session.scalar(select(func.count(KnowledgeChunk.id)).where(
+            KnowledgeChunk.id.in_(chunk_ids), KnowledgeChunk.vectorize_status == "done",
+        )) or 0
 
 
 async def delete_file_chunks(source_file: str) -> int:
@@ -143,6 +154,7 @@ async def insert_knowledge_chunk(chunk: Chunk) -> int:
     """保存一块原文为 pending，返回 PostgreSQL 生成的主键。"""
     async with get_session() as session:
         row = KnowledgeChunk(
+            fingerprint=chunk_fingerprint(chunk.category, chunk.questions, chunk.answer),
             category=chunk.category,
             source_file=chunk.source_file,
             questions=chunk.questions,
@@ -156,33 +168,27 @@ async def insert_knowledge_chunk(chunk: Chunk) -> int:
         return row.id
 
 
-async def insert_file_chunks(source_file: str, chunks: list[Chunk]) -> list[int]:
-    """一次事务写入整份文件及相邻关系；同名文件不重复导入。"""
-    if not chunks:
-        raise ValueError("文件没有可入库的知识块。")
-    async with get_session() as session:
-        # 同名上传串行检查，避免两个请求同时看到“文件不存在”。
-        await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(source_file))))
-        existing = await session.scalar(
-            select(KnowledgeChunk.id).where(KnowledgeChunk.source_file == source_file).limit(1)
-        )
-        if existing is not None:
-            raise FileExistsError("同名知识文件已存在，请先删除旧文件或更换文件名。")
-        rows = [KnowledgeChunk(
-            category=chunk.category,
-            source_file=source_file,
-            questions=chunk.questions,
-            answer=chunk.answer,
-            section_path=chunk.section_path,
-            content_type=chunk.content_type,
-            is_key_clause=chunk.is_key_clause,
-        ) for chunk in chunks]
-        session.add_all(rows)
-        await session.flush()
-        for index, row in enumerate(rows):
-            row.prev_chunk_id = rows[index - 1].id if index else None
-            row.next_chunk_id = rows[index + 1].id if index + 1 < len(rows) else None
-        return [row.id for row in rows]
+async def lock_source_file(session: AsyncSession, source_file: str) -> None:
+    """取得文件级事务锁；事务结束时 PostgreSQL 自动释放。"""
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(source_file))))
+
+
+async def get_existing_fingerprints(
+    session: AsyncSession, source_file: str, fingerprints: list[str],
+) -> set[str]:
+    """只查询当前文件中与输入匹配的指纹，不读取正文。"""
+    return set(await session.scalars(select(KnowledgeChunk.fingerprint).where(
+        KnowledgeChunk.source_file == source_file,
+        KnowledgeChunk.fingerprint.in_(fingerprints),
+    )))
+
+
+async def insert_chunks(session: AsyncSession, rows: list[KnowledgeChunk]) -> list[KnowledgeChunk]:
+    """保存传入的记录并取得 ID，不查重、不关联、不提交事务。"""
+    session.add_all(rows)
+    # flush 执行 INSERT 并回填主键；提交和回滚由调用方的事务负责。
+    await session.flush()
+    return rows
 
 
 async def set_chunk_neighbors(chunk_id: int, prev_id: int | None,

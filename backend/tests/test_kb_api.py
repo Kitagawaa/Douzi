@@ -22,7 +22,7 @@ def test_upload_markdown_imports_then_vectorizes_only_its_chunks(monkeypatch):
 
     async def import_markdown(name, markdown, content_type):
         assert (name, markdown, content_type) == ("运费.md", "# 运费\n\n满 99 元包邮。", "配送规则")
-        return [41, 42]
+        return {"chunk_ids": [41, 42], "skipped": 3}
 
     async def vectorize_ids(ids):
         assert ids == [41, 42]
@@ -36,28 +36,87 @@ def test_upload_markdown_imports_then_vectorizes_only_its_chunks(monkeypatch):
         headers={"content-type": "text/markdown"},
     )
     assert response.status_code == 200
-    assert response.json() == {"source_file": "运费.md", "imported": 2, "vectorized": 2, "warning": None}
+    assert response.json() == {"source_file": "运费.md", "imported": 2, "skipped": 3, "vectorized": 2, "warning": None}
 
 
 def test_upload_keeps_imported_chunks_pending_when_vectorization_fails(monkeypatch):
     from app.knowledge_base import ingestion
 
     async def import_markdown(*args):
-        return [41]
+        return {"chunk_ids": [41], "skipped": 2}
 
     async def vectorize_ids(ids):
         raise RuntimeError("private embedding failure")
 
     monkeypatch.setattr(ingestion, "import_markdown", import_markdown)
     monkeypatch.setattr(vectorization, "vectorize_chunk_ids", vectorize_ids, raising=False)
+    async def completed(ids):
+        assert ids == [41]
+        return 0
+    monkeypatch.setattr(knowledge_repository, "count_vectorized_chunks_by_ids", completed, raising=False)
     response = TestClient(app).post(
         "/api/kb/upload", params={"filename": "运费.md", "content_type": "policy"},
         content=b"# shipping\n\nanswer",
     )
     assert response.status_code == 200
     assert response.json()["imported"] == 1
+    assert response.json()["skipped"] == 2
     assert response.json()["warning"]
     assert "private" not in response.text
+
+
+def test_upload_reports_completed_chunks_after_partial_vectorization_failure(monkeypatch):
+    from app.knowledge_base import ingestion
+    async def imported(*args):
+        return {"chunk_ids": [41, 42], "skipped": 3}
+    async def partial_failure(ids):
+        raise ConnectionError("failure after first completed chunk")
+    async def completed(ids):
+        assert ids == [41, 42]
+        return 1
+    monkeypatch.setattr(ingestion, "import_markdown", imported)
+    monkeypatch.setattr(vectorization, "vectorize_chunk_ids", partial_failure)
+    monkeypatch.setattr(knowledge_repository, "count_vectorized_chunks_by_ids", completed, raising=False)
+    response = TestClient(app).post("/api/kb/upload", params={"filename": "运费.md", "content_type": "policy"},
+                                    content=b"# shipping\n\nanswer")
+    assert response.status_code == 200
+    assert response.json()["vectorized"] == 1
+    assert response.json()["imported"] == 2
+    assert response.json()["skipped"] == 3
+    assert response.json()["warning"]
+
+
+def test_upload_does_not_claim_zero_when_completion_count_is_unavailable(monkeypatch):
+    from app.knowledge_base import ingestion
+    async def imported(*args):
+        return {"chunk_ids": [41], "skipped": 0}
+    async def failure(*args):
+        raise ConnectionError("vector service offline")
+    async def unavailable(*args):
+        raise OperationalError("SELECT", None, Exception("database offline"))
+    monkeypatch.setattr(ingestion, "import_markdown", imported)
+    monkeypatch.setattr(vectorization, "vectorize_chunk_ids", failure)
+    monkeypatch.setattr(knowledge_repository, "count_vectorized_chunks_by_ids", unavailable, raising=False)
+    response = TestClient(app).post("/api/kb/upload", params={"filename": "运费.md", "content_type": "policy"},
+                                    content=b"# shipping\n\nanswer")
+    assert response.status_code == 200
+    assert response.json()["vectorized"] is None
+    assert response.json()["imported"] == 1
+    assert response.json()["warning"]
+
+
+def test_repeated_upload_succeeds_without_vectorizing(monkeypatch):
+    from app.knowledge_base import ingestion
+    async def import_markdown(*args):
+        return {"chunk_ids": [], "skipped": 3}
+    async def must_not_vectorize(*args):
+        raise AssertionError("重复块不得触发向量化")
+    monkeypatch.setattr(ingestion, "import_markdown", import_markdown)
+    monkeypatch.setattr(vectorization, "vectorize_chunk_ids", must_not_vectorize)
+    response = TestClient(app).post("/api/kb/upload", params={"filename": "运费.md", "content_type": "policy"},
+                                    content=b"# shipping\n\nanswer")
+    assert response.status_code == 200
+    assert response.json() == {"source_file": "运费.md", "imported": 0, "skipped": 3, "vectorized": 0, "warning": None}
 
 
 @pytest.mark.parametrize("filename,content_type,body,status", [

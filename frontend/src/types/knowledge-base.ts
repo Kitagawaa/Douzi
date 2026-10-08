@@ -32,7 +32,8 @@ export interface VectorizeResult {
 export interface UploadResult {
   source_file: string
   imported: number
-  vectorized: number
+  skipped: number
+  vectorized: number | null
   warning: string | null
 }
 

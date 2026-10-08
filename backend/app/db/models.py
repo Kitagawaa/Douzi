@@ -136,12 +136,14 @@ class KnowledgeChunk(Base):
                         name="ck_knowledge_chunks_vectorize_status"),
         Index("idx_knowledge_chunks_category", "category"),
         Index("idx_knowledge_chunks_source_file", "source_file"),
+        Index("uq_knowledge_chunks_source_file_fingerprint", "source_file", "fingerprint", unique=True),
         Index("idx_knowledge_chunks_vectorize_status", "vectorize_status"),
         {"comment": "知识库 chunk 原文权威源"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, comment='chunk 主键，与 Milvus 集合主键对齐')
     category: Mapped[str] = mapped_column(String(255), comment='分类或上级标题路径，参与向量化')
+    fingerprint: Mapped[str] = mapped_column(String(64), comment="切块内容指纹，仅用于入库查重")
     source_file: Mapped[str | None] = mapped_column(
         String(255), comment='来源文件名，仅用于知识管理，不参与向量化')
     questions: Mapped[str] = mapped_column(Text, comment='真实问法或章节标题，多个问法用换行分隔，参与向量化')

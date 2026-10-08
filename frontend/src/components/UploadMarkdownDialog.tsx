@@ -101,8 +101,10 @@ export function UploadMarkdownDialog({ onClose, onUploaded }: { onClose: () => v
         {uploading && <p className="kb-description" role="status">正在切块和向量化，请等待结果…</p>}
         {error && <p className="kb-error" role="alert">{error}</p>}
         {result && <p className={result.warning ? 'kb-error' : 'knowledge-upload-success'} role="status">
-          {result.warning ? `${result.source_file} 已入库 ${result.imported} 块。${result.warning}`
-            : `${result.source_file} 已入库并向量化 ${result.vectorized} 块。`}
+          {result.imported === 0 ? `没有新增知识块，已跳过 ${result.skipped} 个重复块。`
+            : `${result.source_file} 新增 ${result.imported} 块，跳过 ${result.skipped} 块。${result.vectorized === null
+              ? '暂时无法查询向量化完成数。' : `已向量化 ${result.vectorized} 块。`}`}
+          {result.warning && ` ${result.warning}`}
         </p>}
       </div>
       <div className="knowledge-upload-actions">

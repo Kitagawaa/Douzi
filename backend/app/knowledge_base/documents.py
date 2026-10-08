@@ -1,6 +1,8 @@
 """将 Markdown 章节整理为待入库的知识块。"""
 
 from dataclasses import dataclass
+import hashlib
+import json
 
 from app.knowledge_base.chunking import (
     apply_sentence_overlap, is_table_block, recursive_split, split_sections, split_table_rows,
@@ -61,3 +63,9 @@ def build_chunks(markdown: str, content_type: str, chunk_size: int = 400,
                     has_sentence_overlap=len(piece) > len(original),
                 ))
     return chunks
+
+
+def chunk_fingerprint(category: str, questions: str, answer: str) -> str:
+    """对实际保存的分类、问法和正文计算内容指纹，不清除标点或空白。"""
+    content = json.dumps([category, questions, answer], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()

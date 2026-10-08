@@ -19,16 +19,17 @@ test('uploads only the selected Markdown file and knowledge type', async (t) => 
     assert.equal(url, `/api/kb/upload?filename=${encodeURIComponent('运费.md')}&content_type=${encodeURIComponent('配送规则')}`)
     assert.equal(options.method, 'POST')
     assert.equal(options.body, file)
-    return Response.json({ source_file: '运费.md', imported: 1, vectorized: 1, warning: null })
+    return Response.json({ source_file: '运费.md', imported: 1, skipped: 2, vectorized: 1, warning: null })
   })
   assert.deepEqual(await knowledgeApi.uploadMarkdown(file, '配送规则'), {
-    source_file: '运费.md', imported: 1, vectorized: 1, warning: null,
+    source_file: '运费.md', imported: 1, skipped: 2, vectorized: 1, warning: null,
   })
 })
 
-test('reports duplicate uploaded Markdown names', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: '同名知识文件已存在。' }, { status: 409 }))
-  await assert.rejects(knowledgeApi.uploadMarkdown(new File(['# 运费'], '运费.md'), 'policy'), /同名知识文件已存在/)
+test('returns skipped count when every uploaded chunk already exists', async (t) => {
+  const result = { source_file: '运费.md', imported: 0, skipped: 3, vectorized: 0, warning: null }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(result))
+  assert.deepEqual(await knowledgeApi.uploadMarkdown(new File(['# 运费'], '运费.md'), 'policy'), result)
 })
 
 test('shows a vectorization error returned by the backend', async (t) => {
