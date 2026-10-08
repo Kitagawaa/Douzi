@@ -17,6 +17,7 @@ class Chunk:
     section_path: str
     content_type: str
     is_key_clause: bool = False
+    source_file: str | None = None
     # 切块过程的预览信息，不作为数据库字段保存。
     is_table: bool = False
     is_long_text_split: bool = False
@@ -24,7 +25,8 @@ class Chunk:
 
 
 def build_chunks(markdown: str, content_type: str, chunk_size: int = 400,
-                 overlap: int = 60, table_max_rows: int = 20) -> list[Chunk]:
+                 overlap: int = 60, table_max_rows: int = 20,
+                 source_file: str | None = None) -> list[Chunk]:
     """正文按长度拆分，表格按完整行拆分；各块保留相同标题信息。"""
     chunks = []
     for section in split_sections(markdown):
@@ -53,6 +55,7 @@ def build_chunks(markdown: str, content_type: str, chunk_size: int = 400,
                     section_path=" / ".join(titles),
                     content_type=content_type,
                     is_key_clause=is_key_clause,
+                    source_file=source_file,
                     is_table=is_table,
                     is_long_text_split=len(originals) > 1,
                     has_sentence_overlap=len(piece) > len(original),

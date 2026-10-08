@@ -7,6 +7,7 @@ from langchain_core.tools import BaseTool
 
 from app.tools.builtin.orders import query_order, query_product
 from app.tools.builtin.logistics import query_logistics
+from app.tools.builtin.knowledge import query_faq
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ def register(
 register(query_order, "查询订单")
 register(query_product, "查询商品")
 register(query_logistics, "查询物流")
+register(query_faq, "查询知识库", timeout=30.0, max_retries=0)
 
 
 def get_tool_spec(name: str) -> ToolSpec | None:

@@ -103,3 +103,25 @@ def test_live_incompatible_collection_is_not_replaced(live_collection):
     fields = client.describe_collection(collection)["fields"]
     field = next(field for field in fields if field["type"] == DataType.FLOAT_VECTOR)
     assert int(field["params"]["dim"]) == 3
+
+
+def test_delete_vector_uses_postgres_id_and_skips_missing_collection():
+    client = Mock()
+    client.has_collection.return_value = True
+    mc.delete_vector(client, 42)
+    client.delete.assert_called_once_with(mc.COLLECTION, ids=[42], timeout=mc.TIMEOUT)
+    client.has_collection.return_value = False
+    client.delete.reset_mock()
+    mc.delete_vector(client, 42)
+    client.delete.assert_not_called()
+
+
+def test_delete_vectors_batched_and_missing_collection():
+    client = Mock()
+    client.has_collection.return_value = True
+    mc.delete_vectors(client, [1, 2, 3], batch_size=2)
+    assert [call.kwargs["ids"] for call in client.delete.call_args_list] == [[1, 2], [3]]
+    client.delete.reset_mock()
+    client.has_collection.return_value = False
+    mc.delete_vectors(client, [1, 2, 3])
+    client.delete.assert_not_called()

@@ -73,7 +73,8 @@ def test_build_chunks_keeps_faq_question_and_short_manual_table():
 def test_build_chunks_preserves_titles_on_each_long_section_piece():
     markdown = "# 售后政策\n\n## 退款时效\n\n第一句内容。第二句内容。第三句内容。"
 
-    chunks = build_chunks(markdown, content_type="policy", chunk_size=12, overlap=6)
+    chunks = build_chunks(markdown, content_type="policy", chunk_size=12, overlap=6,
+                          source_file="退货退款政策")
 
     assert [chunk.answer for chunk in chunks] == [
         "第一句内容。第二句内容。", "第二句内容。第三句内容。",
@@ -83,6 +84,7 @@ def test_build_chunks_preserves_titles_on_each_long_section_piece():
     assert all(chunk.section_path == "售后政策 / 退款时效" for chunk in chunks)
     assert all(chunk.content_type == "policy" for chunk in chunks)
     assert all(chunk.is_long_text_split and not chunk.is_table for chunk in chunks)
+    assert all(chunk.source_file == "退货退款政策" for chunk in chunks)
     assert [chunk.has_sentence_overlap for chunk in chunks] == [False, True]
 
 

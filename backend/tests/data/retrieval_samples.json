@@ -1,0 +1,22 @@
+[
+  {"question": "运费怎么算？", "expected_paths": ["商品与购物 FAQ / 运费怎么算", "开票与配送 / 运费与包邮"]},
+  {"question": "邮费是多少？", "expected_paths": ["商品与购物 FAQ / 运费怎么算", "开票与配送 / 运费与包邮"]},
+  {"question": "买多少免运费？", "expected_paths": ["商品与购物 FAQ / 运费怎么算", "开票与配送 / 运费与包邮"]},
+  {"question": "订单不满99元要付多少配送费？", "expected_paths": ["商品与购物 FAQ / 运费怎么算", "开票与配送 / 运费与包邮"]},
+  {"question": "退货多久能退款？", "expected_paths": ["退货退款政策 / 无理由退货 / 退款时效"]},
+  {"question": "退的钱什么时候到账？", "expected_paths": ["退货退款政策 / 无理由退货 / 退款时效"]},
+  {"question": "会员有什么优惠？", "expected_paths": ["会员权益 / 会员等级", "商品与购物 FAQ / 会员等级与积分规则"]},
+  {"question": "银卡和金卡有什么区别？", "expected_paths": ["会员权益 / 会员等级", "商品与购物 FAQ / 会员等级与积分规则"]},
+  {"question": "收货几天内可以无理由退货？", "expected_paths": ["退货退款政策 / 无理由退货 / 适用范围", "商品与购物 FAQ / 退货政策是什么"]},
+  {"question": "什么时候发货？", "expected_paths": ["商品与购物 FAQ / 发货时效多久"]},
+  {"question": "猫窝能放洗衣机里洗吗？", "expected_paths": ["商品与购物 FAQ / 猫窝是否可以机洗"]},
+  {"question": "积分可以抵多少钱？", "expected_paths": ["会员权益 / 积分怎么用", "商品与购物 FAQ / 会员等级与积分规则"]},
+  {"question": "怎么做红烧肉？", "expected_paths": []},
+  {"question": "明天北京会下雨吗？", "expected_paths": []},
+  {"question": "如何用Python读取CSV文件？", "expected_paths": []},
+  {"question": "法国首都是哪里？", "expected_paths": []},
+  {"question": "机票退票手续费是多少？", "expected_paths": []},
+  {"question": "汽车发动机保修多久？", "expected_paths": []},
+  {"question": "信用卡分期利息怎么算？", "expected_paths": []},
+  {"question": "海外机票可以开发票吗？", "expected_paths": []}
+]

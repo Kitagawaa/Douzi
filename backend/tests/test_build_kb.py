@@ -17,6 +17,7 @@ async def test_build_kb_inserts_each_chunk_and_skips_rerun(tmp_path, monkeypatch
     monkeypatch.setattr(build_kb, "KB_DIR", tmp_path)
     (tmp_path / "faq.md").write_text("# FAQ\n\n## 配送\n\n按时配送。", encoding="utf-8")
     monkeypatch.setattr(build_kb, "SOURCE_TYPES", {"policy.md": "policy", "faq.md": "faq"})
+    monkeypatch.setattr(build_kb, "SOURCE_NAMES", {"policy.md": "售后政策", "faq.md": "常见问答"})
 
     saved = []
     neighbors = []
@@ -37,6 +38,7 @@ async def test_build_kb_inserts_each_chunk_and_skips_rerun(tmp_path, monkeypatch
     monkeypatch.setattr(build_kb.knowledge_repository, "set_chunk_neighbors", set_neighbors, raising=False)
 
     await build_kb.main()
+    assert [chunk.source_file for chunk in saved] == ["售后政策", "售后政策", "常见问答"]
     await build_kb.main()
 
     assert [chunk.questions for chunk in saved] == ["退款", "运费", "配送"]

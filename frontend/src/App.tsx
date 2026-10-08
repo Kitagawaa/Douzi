@@ -10,6 +10,9 @@ import {
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
+import { KnowledgeQaPage } from './components/KnowledgeQaPage'
+import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
+import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
 import type { ChatMessage } from './types/chat'
 
@@ -27,8 +30,16 @@ const WELCOME_MESSAGE: ChatMessage = {
   content: '你好，这里是豆子客服，请问有什么可以帮您？',
 }
 
+function pageFromPath(path: string): Page {
+  if (path === '/kb/vectors') return 'vector-store'
+  if (path === '/kb/search') return 'knowledge-search'
+  if (path === '/kb/ask') return 'knowledge-qa'
+  if (path === '/kb') return 'knowledge'
+  return 'chat'
+}
+
 function App() {
-  const [page, setPage] = useState<Page>(() => window.location.pathname === '/kb' ? 'knowledge' : 'chat')
+  const [page, setPage] = useState<Page>(() => pageFromPath(window.location.pathname))
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE])
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
@@ -37,7 +48,7 @@ function App() {
   const conversationId = useRef(getConversationId(localStorage))
 
   useEffect(() => {
-    const handlePopState = () => setPage(window.location.pathname === '/kb' ? 'knowledge' : 'chat')
+    const handlePopState = () => setPage(pageFromPath(window.location.pathname))
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
@@ -49,7 +60,8 @@ function App() {
 
   function handleNavigate(nextPage: Page) {
     if (nextPage === page) return
-    window.history.pushState(null, '', nextPage === 'knowledge' ? '/kb' : '/')
+    const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : nextPage === 'knowledge-qa' ? '/kb/ask' : '/'
+    window.history.pushState(null, '', path)
     setPage(nextPage)
   }
 
@@ -116,9 +128,9 @@ function App() {
 
   return (
     <main className="chat-page">
-      <div className={`page-workspace${page === 'knowledge' ? ' page-workspace--knowledge' : ''}`}>
+      <div className={`page-workspace${page !== 'chat' ? ' page-workspace--knowledge' : ''}`}>
       <PageNavigation page={page} onNavigate={handleNavigate} />
-      {page === 'knowledge' ? <KnowledgeBasePage /> : <section className="chat-panel">
+      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : page === 'knowledge-qa' ? <KnowledgeQaPage /> : <section className="chat-panel">
         <header className="chat-header">
           <div className="service-mark"><ServiceIcon /></div>
           <div>

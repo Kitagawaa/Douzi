@@ -128,19 +128,22 @@ class Ticket(Base):
 
 
 class KnowledgeChunk(Base):
-    """正式知识原文；映射已由 0002 迁移创建的表。"""
+    """正式知识原文及来源信息。"""
 
     __tablename__ = "knowledge_chunks"
     __table_args__ = (
         CheckConstraint("vectorize_status IN ('pending', 'done')",
                         name="ck_knowledge_chunks_vectorize_status"),
         Index("idx_knowledge_chunks_category", "category"),
+        Index("idx_knowledge_chunks_source_file", "source_file"),
         Index("idx_knowledge_chunks_vectorize_status", "vectorize_status"),
         {"comment": "知识库 chunk 原文权威源"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True, comment='chunk 主键，与 Milvus 集合主键对齐')
     category: Mapped[str] = mapped_column(String(255), comment='分类或上级标题路径，参与向量化')
+    source_file: Mapped[str | None] = mapped_column(
+        String(255), comment='来源文件名，仅用于知识管理，不参与向量化')
     questions: Mapped[str] = mapped_column(Text, comment='真实问法或章节标题，多个问法用换行分隔，参与向量化')
     answer: Mapped[str] = mapped_column(Text, comment='正文答案，参与向量化')
     section_path: Mapped[str | None] = mapped_column(String(512), comment='章节路径，用于溯源，不参与向量化')

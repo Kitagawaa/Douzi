@@ -18,6 +18,30 @@ def make_rows(count):
 
 
 @pytest.mark.anyio
+async def test_vectorize_chunk_ids_does_not_process_unrelated_pending_rows(monkeypatch):
+    rows = make_rows(3)
+    upserted = []
+
+    async def list_selected(ids):
+        return [row for row in rows if row.id in ids and row.vectorize_status == "pending"]
+
+    async def embed_texts(texts):
+        return [[0.1] * 1024 for _ in texts]
+
+    async def mark_done(chunk_id):
+        rows[chunk_id - 1].vectorize_status = "done"
+
+    monkeypatch.setattr(vectorization.knowledge_repository, "list_pending_chunks_by_ids", list_selected, raising=False)
+    monkeypatch.setattr(vectorization.knowledge_repository, "mark_chunk_vectorized", mark_done)
+    monkeypatch.setattr(vectorization.embeddings, "embed_texts", embed_texts)
+    monkeypatch.setattr(vectorization, "_upsert_batch", lambda batch: upserted.extend(item["id"] for item in batch))
+
+    assert await vectorization.vectorize_chunk_ids([1, 3]) == 2
+    assert upserted == [1, 3]
+    assert [row.vectorize_status for row in rows] == ["done", "pending", "done"]
+
+
+@pytest.mark.anyio
 async def test_vectorization_reads_next_batch_until_pending_is_empty(monkeypatch):
     rows = make_rows(205)
     upserted = []

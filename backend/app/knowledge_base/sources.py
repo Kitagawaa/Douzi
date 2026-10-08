@@ -17,6 +17,16 @@ SOURCE_TYPES = {
     "billing-shipping.md": "policy",
 }
 
+# 知识管理使用的中文文件名称；source_file 不参与向量化。
+SOURCE_NAMES = {
+    "product-faq.md": "商品与购物 FAQ",
+    "returns-policy.md": "退货退款政策",
+    "after-sales-manual.md": "售后手册",
+    "product-specs.md": "商品规格手册",
+    "member-benefits.md": "会员权益",
+    "billing-shipping.md": "开票与配送",
+}
+
 
 def list_source_materials() -> list[dict]:
     """读取约定材料并统计预览块数，不写库、不调用向量服务。"""
@@ -53,7 +63,7 @@ def preview_source(filename: str) -> dict:
         raise ValueError("文件不在材料清单中。")
     content_type = SOURCE_TYPES[filename]
     markdown = (KB_DIR / filename).read_text(encoding="utf-8")
-    chunks = build_chunks(markdown, content_type)
+    chunks = build_chunks(markdown, content_type, source_file=SOURCE_NAMES.get(filename))
     return {
         "file": filename,
         "content_type": content_type,

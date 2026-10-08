@@ -1,20 +1,84 @@
-import type { SourceMaterial, SourcePreview } from '../types/knowledge-base'
+import type { FileChunks, KnowledgeAnswer, KnowledgeFile, KnowledgeSearchResult, KnowledgeStatus, UploadResult, VectorStoreAudit, VectorStoreStatus, VectorizeResult } from '../types/knowledge-base'
 
-async function readResponse<T>(response: Response): Promise<T> {
+async function readResponse<T>(response: Response, fallback = '知识库数据加载失败，请稍后重试。'): Promise<T> {
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { detail?: unknown } | null
-    throw new Error(typeof error?.detail === 'string' ? error.detail : '材料加载失败，请稍后重试。')
+    throw new Error(typeof error?.detail === 'string' ? error.detail : fallback)
   }
   return response.json() as Promise<T>
 }
 
-export async function getMaterials(signal?: AbortSignal): Promise<SourceMaterial[]> {
-  const response = await fetch('/api/kb/sources', { signal })
-  const result = await readResponse<{ sources: SourceMaterial[] }>(response)
-  return result.sources
+export async function getKnowledgeStatus(signal?: AbortSignal): Promise<KnowledgeStatus> {
+  const response = await fetch('/api/kb/status', { signal })
+  return readResponse<KnowledgeStatus>(response, '知识库状态读取失败，请稍后重试。')
 }
 
-export async function getMaterialPreview(file: string, signal?: AbortSignal): Promise<SourcePreview> {
-  const response = await fetch(`/api/kb/preview?file=${encodeURIComponent(file)}`, { signal })
-  return readResponse<SourcePreview>(response)
+export async function getVectorStoreStatus(signal?: AbortSignal): Promise<VectorStoreStatus> {
+  const response = await fetch('/api/kb/vector-status', { signal })
+  return readResponse<VectorStoreStatus>(response, '向量库状态读取失败，请稍后重试。')
+}
+
+export async function auditVectorStore(signal?: AbortSignal): Promise<VectorStoreAudit> {
+  const response = await fetch('/api/kb/vector-audit', { signal })
+  return readResponse<VectorStoreAudit>(response, '向量库核对失败，请稍后重试。')
+}
+
+export async function vectorizeKnowledge(): Promise<VectorizeResult> {
+  const response = await fetch('/api/kb/vectorize', { method: 'POST' })
+  return readResponse<VectorizeResult>(response, '无法确认向量化结果，请刷新状态；已完成的块保留。')
+}
+
+export async function uploadMarkdown(file: File, contentType: string): Promise<UploadResult> {
+  const params = new URLSearchParams({ filename: file.name, content_type: contentType })
+  const response = await fetch(`/api/kb/upload?${params}`, {
+    method: 'POST', body: file, headers: { 'Content-Type': 'text/markdown' },
+  })
+  return readResponse<UploadResult>(response, '上传失败，请检查文件和服务状态后重试。')
+}
+
+export async function getKnowledgeFiles(signal?: AbortSignal): Promise<KnowledgeFile[]> {
+  const response = await fetch('/api/kb/files', { signal })
+  const result = await readResponse<{ files: KnowledgeFile[] }>(response)
+  return result.files
+}
+
+export async function getFileChunks(sourceFile: string, signal?: AbortSignal): Promise<FileChunks> {
+  const response = await fetch(`/api/kb/files/${encodeURIComponent(sourceFile)}/chunks`, { signal })
+  return readResponse<FileChunks>(response)
+}
+
+export async function deleteKnowledgeChunk(sourceFile: string, chunkId: number): Promise<void> {
+  const response = await fetch(`/api/kb/files/${encodeURIComponent(sourceFile)}/chunks/${chunkId}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    await readResponse<void>(response, '删除知识块失败，请稍后重试。')
+  }
+}
+
+export async function deleteKnowledgeFile(sourceFile: string): Promise<void> {
+  const response = await fetch(`/api/kb/files/${encodeURIComponent(sourceFile)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    await readResponse<void>(response, '删除知识文件失败，请稍后重试。')
+  }
+}
+
+export async function askKnowledge(question: string, topK: number): Promise<KnowledgeAnswer> {
+  const response = await fetch('/api/kb/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question, top_k: topK }),
+  })
+  return readResponse<KnowledgeAnswer>(response, '知识问答失败，请稍后重试。')
+}
+
+export async function searchKnowledge(question: string, topK: number): Promise<KnowledgeSearchResult> {
+  const response = await fetch('/api/kb/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question, top_k: topK }),
+  })
+  return readResponse<KnowledgeSearchResult>(response, '知识检索失败，请稍后重试。')
 }

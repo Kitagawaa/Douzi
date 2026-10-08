@@ -17,6 +17,39 @@ def _upsert_batch(rows: list[dict]) -> None:
         client.close()
 
 
+async def _vectorize_batch(chunks: list) -> int:
+    texts = [f"{chunk.category}\n{chunk.questions}\n{chunk.answer}" for chunk in chunks]
+    vectors = await embeddings.embed_texts(texts)
+    rows = [
+        {
+            "id": chunk.id,
+            "vector": vector,
+            "question": chunk.questions,
+            "answer": chunk.answer,
+            "category": chunk.category,
+            "section_path": chunk.section_path or "",
+            "content_type": chunk.content_type or "",
+        }
+        for chunk, vector in zip(chunks, vectors, strict=True)
+    ]
+    await asyncio.to_thread(_upsert_batch, rows)
+    for chunk in chunks:
+        await knowledge_repository.mark_chunk_vectorized(chunk.id)
+    return len(chunks)
+
+
+async def vectorize_chunk_ids(chunk_ids: list[int], batch_size: int = 100) -> int:
+    """只向量化指定的块；失败时保留已完成块，余下块可走 pending 补跑。"""
+    if batch_size < 1:
+        raise ValueError("batch_size 必须大于 0。")
+    completed = 0
+    for start in range(0, len(chunk_ids), batch_size):
+        chunks = await knowledge_repository.list_pending_chunks_by_ids(chunk_ids[start:start + batch_size])
+        if chunks:
+            completed += await _vectorize_batch(chunks)
+    return completed
+
+
 async def vectorize_pending(batch_size: int = 100) -> int:
     """逐批处理 pending；失败立即退出，已回填 done 的块保持完成。"""
     if batch_size < 1:
@@ -28,23 +61,4 @@ async def vectorize_pending(batch_size: int = 100) -> int:
         if not chunks:
             return completed
 
-        texts = [f"{chunk.category}\n{chunk.questions}\n{chunk.answer}" for chunk in chunks]
-        vectors = await embeddings.embed_texts(texts)
-        rows = [
-            {
-                "id": chunk.id,
-                "vector": vector,
-                "question": chunk.questions,
-                "answer": chunk.answer,
-                "category": chunk.category,
-                "section_path": chunk.section_path or "",
-                "content_type": chunk.content_type or "",
-            }
-            for chunk, vector in zip(chunks, vectors, strict=True)
-        ]
-        await asyncio.to_thread(_upsert_batch, rows)
-
-        # 每块独立提交：中途失败时，已经完成的记录不回滚。
-        for chunk in chunks:
-            await knowledge_repository.mark_chunk_vectorized(chunk.id)
-            completed += 1
+        completed += await _vectorize_batch(chunks)

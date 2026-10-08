@@ -4,7 +4,7 @@ import asyncio
 
 from app.db import knowledge_repository
 from app.knowledge_base.documents import build_chunks
-from app.knowledge_base.sources import KB_DIR, SOURCE_TYPES
+from app.knowledge_base.sources import KB_DIR, SOURCE_NAMES, SOURCE_TYPES
 
 
 async def main() -> None:
@@ -16,7 +16,7 @@ async def main() -> None:
     total = 0
     for filename, content_type in SOURCE_TYPES.items():
         markdown = (KB_DIR / filename).read_text(encoding="utf-8")
-        chunks = build_chunks(markdown, content_type)
+        chunks = build_chunks(markdown, content_type, source_file=SOURCE_NAMES[filename])
         ids = []
         for chunk in chunks:
             ids.append(await knowledge_repository.insert_knowledge_chunk(chunk))

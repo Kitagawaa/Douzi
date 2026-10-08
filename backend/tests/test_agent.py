@@ -104,7 +104,7 @@ async def test_agent_handles_all_calls_and_feeds_errors_back() -> None:
         {"name": "missing", "args": {}, "id": "c", "type": "tool_call"},
     ]))
     events = await collect_events(model)
-    assert set(model.bound_names) == {"query_order", "query_product", "query_logistics"}
+    assert set(model.bound_names) == {"query_order", "query_product", "query_logistics", "query_faq"}
     assert [e["label"] for e in events if e["event"] == "tool"] == ["查询订单", "查询商品", "未知工具"]
     assert len([e for e in events if e["event"] == "tool_result"]) == 3
     results = model.final_messages[2:]

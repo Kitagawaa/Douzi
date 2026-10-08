@@ -106,6 +106,28 @@ def upsert_vectors(
     client.upsert(collection, prepared, timeout=TIMEOUT)
 
 
+def delete_vector(client: MilvusClient, chunk_id: int, collection: str = COLLECTION) -> None:
+    """按 PostgreSQL 知识块 ID 删除向量；集合尚不存在时无需操作。"""
+    if not client.has_collection(collection, timeout=TIMEOUT):
+        return
+    client.delete(collection, ids=[chunk_id], timeout=TIMEOUT)
+
+
+def delete_vectors(
+    client: MilvusClient, chunk_ids: list[int], collection: str = COLLECTION,
+    batch_size: int = 100,
+) -> None:
+    """分批按主键删除一个文件的向量；中断后重试同一批 ID 是安全的。"""
+    if not chunk_ids:
+        return
+    if batch_size < 1:
+        raise ValueError("batch_size 必须大于 0。")
+    if not client.has_collection(collection, timeout=TIMEOUT):
+        return
+    for start in range(0, len(chunk_ids), batch_size):
+        client.delete(collection, ids=chunk_ids[start:start + batch_size], timeout=TIMEOUT)
+
+
 def search(
     client: MilvusClient, vector: list[float], top_k: int,
     collection: str = COLLECTION,
@@ -133,3 +155,27 @@ def count(client: MilvusClient, collection: str = COLLECTION) -> int:
         consistency_level="Strong", timeout=TIMEOUT,
     )
     return int(result[0]["count(*)"])
+
+
+def collection_status(client: MilvusClient, collection: str = COLLECTION) -> tuple[bool, int]:
+    """只读集合是否存在及当前记录数；不存在时不创建集合。"""
+    if not client.has_collection(collection, timeout=TIMEOUT):
+        return False, 0
+    return True, count(client, collection)
+
+
+def list_vector_ids(client: MilvusClient, collection: str = COLLECTION) -> tuple[bool, set[int]]:
+    """分批读取主键，不读取正文或向量；异常时也关闭迭代器。"""
+    if not client.has_collection(collection, timeout=TIMEOUT):
+        return False, set()
+    iterator = client.query_iterator(
+        collection, batch_size=1000, filter="", output_fields=["id"],
+        consistency_level="Strong", timeout=TIMEOUT,
+    )
+    ids = set()
+    try:
+        while batch := iterator.next():
+            ids.update(row["id"] for row in batch)
+    finally:
+        iterator.close()
+    return True, ids
