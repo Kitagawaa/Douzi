@@ -167,7 +167,7 @@ class QaExtractionStaging(Base):
 
     __tablename__ = "qa_extraction_staging"
     __table_args__ = (
-        CheckConstraint("status IN ('extracted', 'kept', 'discarded')",
+        CheckConstraint("status IN ('extracted', 'kept', 'discarded', 'approved', 'rejected')",
                         name="ck_qa_extraction_staging_status"),
         Index("idx_qa_extraction_staging_batch_no", "batch_no"),
         Index("idx_qa_extraction_staging_status", "status"),
@@ -179,5 +179,5 @@ class QaExtractionStaging(Base):
     source_ref: Mapped[str | None] = mapped_column(String(255), comment='来源会话或导出文件标识')
     question: Mapped[str] = mapped_column(Text, comment='LLM 从历史对话中抽取的问题')
     answer: Mapped[str] = mapped_column(Text, comment='LLM 从历史对话中抽取的答案')
-    status: Mapped[str] = mapped_column(String(16), server_default="extracted", comment='候选状态：extracted、kept 或 discarded')
+    status: Mapped[str] = mapped_column(String(16), server_default="extracted", comment='候选状态：extracted、kept、discarded、approved 或 rejected')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), comment='抽取写入时间')

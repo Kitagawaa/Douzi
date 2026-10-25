@@ -1,16 +1,14 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
-from langchain_core.language_models.chat_models import BaseChatModel
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.llm import get_chat_model
 from app.db import knowledge_repository
-from app.knowledge_base import ingestion, management, qa, retrieval, vector_store_status, vectorization
+from app.knowledge_base import ingestion, management, retrieval, vector_store_status, vectorization
 from app.knowledge_base.sources import list_source_materials, preview_source
 from app.schemas.kb import (
-    FileChunksResponse, KnowledgeAskResponse, KnowledgeFilesResponse, KnowledgeQueryRequest,
+    FileChunksResponse, KnowledgeFilesResponse, KnowledgeQueryRequest,
     KnowledgeSearchResponse, KnowledgeStatus, SourcePreviewResponse, SourcesResponse, UploadResult,
     VectorStoreAudit, VectorStoreStatus, VectorizeResult,
 )
@@ -18,16 +16,6 @@ from app.schemas.kb import (
 
 router = APIRouter(prefix="/api/kb", tags=["knowledge-base"])
 logger = logging.getLogger(__name__)
-
-
-@router.post("/ask", response_model=KnowledgeAskResponse)
-async def ask_knowledge(req: KnowledgeQueryRequest, model: BaseChatModel = Depends(get_chat_model)) -> dict:
-    """独立检索一次知识库并返回回答与召回依据。"""
-    try:
-        return await qa.answer_question(req.question, req.top_k, model)
-    except Exception as exc:
-        logger.exception("知识问答失败")
-        raise HTTPException(status_code=502, detail="知识问答失败，请检查 Embedding、Milvus 和模型服务后重试。") from exc
 
 
 @router.post("/search", response_model=KnowledgeSearchResponse)

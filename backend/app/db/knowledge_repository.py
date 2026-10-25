@@ -8,6 +8,11 @@ from app.db.session import get_session
 from app.knowledge_base.documents import Chunk, chunk_fingerprint
 
 
+async def list_all_questions(session: AsyncSession) -> list[str]:
+    """读取正式知识的问题用于抽取查重，不加载答案或计算指纹。"""
+    return list(await session.scalars(select(KnowledgeChunk.questions)))
+
+
 async def list_knowledge_files() -> list[dict]:
     """按来源名称和类型汇总已入库文件，字符数为正文字符总数。"""
     async with get_session() as session:

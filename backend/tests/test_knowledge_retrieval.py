@@ -57,6 +57,12 @@ def test_search_api_hides_upstream_error(monkeypatch):
     assert "private" not in response.text
 
 
+def test_standalone_knowledge_answer_endpoint_is_removed():
+    client = TestClient(app)
+    assert "/api/kb/ask" not in client.get("/openapi.json").json()["paths"]
+    assert client.post("/api/kb/ask", json={"question": "邮费是多少？"}).status_code == 404
+
+
 @pytest.mark.anyio
 async def test_min_score_filters_before_reading_body_and_keeps_boundary(monkeypatch):
     monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[0.1] * 1024))
@@ -73,16 +79,12 @@ async def test_min_score_filters_before_reading_body_and_keeps_boundary(monkeypa
 
 
 @pytest.mark.anyio
-async def test_all_low_scores_skip_database_and_answer_model(monkeypatch):
-    from app.knowledge_base import qa
-
+async def test_all_low_scores_skip_database_read(monkeypatch):
     monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[0.1] * 1024))
     monkeypatch.setattr(retrieval, "_search_hits", lambda *_: [{"id": 1, "score": 0.2}])
     monkeypatch.setattr(retrieval.settings, "retrieval_min_score", 0.6)
     saved = AsyncMock()
     monkeypatch.setattr(knowledge_repository, "get_vectorized_chunks_by_ids", saved)
-    model = SimpleNamespace(ainvoke=AsyncMock())
-    result = await qa.answer_question("无关问题", 5, model)
-    assert result["references"] == []
+    result = await retrieval.search_knowledge("无关问题", 5)
+    assert result == []
     saved.assert_not_awaited()
-    model.ainvoke.assert_not_awaited()

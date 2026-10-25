@@ -91,11 +91,6 @@ class KnowledgeReference(BaseModel):
     answer: str
 
 
-class KnowledgeAskResponse(BaseModel):
-    answer: str
-    references: list[KnowledgeReference]
-
-
 class KnowledgeSearchResponse(BaseModel):
     references: list[KnowledgeReference]
 

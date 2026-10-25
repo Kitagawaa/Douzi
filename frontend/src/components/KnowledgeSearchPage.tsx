@@ -31,62 +31,62 @@ export function KnowledgeSearchPage() {
     }
   }
 
-  return <section className="qa-page" aria-labelledby="search-title">
-    <header className="qa-heading">
+  return <section className="search-page" aria-labelledby="search-title">
+    <header className="search-heading">
       <div>
         <h1 id="search-title">知识检索</h1>
         <p>输入问题，查看知识库召回的原文块与相似度。</p>
       </div>
-      <span className="qa-stage">独立检索 · 不生成回答</span>
+      <span className="kb-stage">独立检索 · 不生成回答</span>
     </header>
 
-    <div className="qa-workbench">
-      <aside className="qa-settings" aria-labelledby="search-settings-title">
-        <div className="qa-settings-heading">
-          <span className="qa-section-icon" aria-hidden="true">⌕</span>
+    <div className="search-workbench">
+      <aside className="search-settings" aria-labelledby="search-settings-title">
+        <div className="search-settings-heading">
+          <span className="search-section-icon" aria-hidden="true">⌕</span>
           <div>
             <h2 id="search-settings-title">检索参数</h2>
             <p>控制每次返回的知识块数量</p>
           </div>
         </div>
-        <div className="qa-setting-block">
+        <div className="search-setting-block">
           <label htmlFor="search-top-k">召回知识块数量</label>
           <p>按相似度最多取回多少个知识块</p>
-          <div className="qa-top-k-control">
+          <div className="search-top-k-control">
             <input id="search-top-k" type="range" min="1" max="10" value={topK}
               onChange={(event) => setTopK(Number(event.target.value))} />
             <output htmlFor="search-top-k">{topK}</output>
           </div>
         </div>
-        <div className="qa-setting-block qa-setting-block--quiet">
-          <span className="qa-setting-label">检索方式</span>
+        <div className="search-setting-block search-setting-block--quiet">
+          <span className="search-setting-label">检索方式</span>
           <strong>Dense 向量检索</strong>
           <p>使用当前知识库的语义向量</p>
         </div>
-        <p className="qa-settings-note">检索只读取知识库，不修改知识块或向量。</p>
+        <p className="search-settings-note">检索只读取知识库，不修改知识块或向量。</p>
       </aside>
 
-      <section className="qa-conversation" aria-labelledby="search-results-title">
-        <header className="qa-conversation-header">
+      <section className="search-panel" aria-labelledby="search-results-title">
+        <header className="search-panel-header">
           <div>
             <h2 id="search-results-title">检索结果</h2>
             <p>展示已入库知识块的当前原文</p>
           </div>
-          {searchedQuestion && !isSearching && !error && <span className="qa-conversation-status">召回 {references.length} 块</span>}
+          {searchedQuestion && !isSearching && !error && <span className="search-panel-status">召回 {references.length} 块</span>}
         </header>
 
-        <div className={`qa-conversation-body${searchedQuestion ? ' qa-conversation-body--active' : ''}`} aria-live="polite">
-          {!searchedQuestion ? <div className="qa-empty-state">
-            <div className="qa-empty-icon" aria-hidden="true">⌕</div>
+        <div className={`search-panel-body${searchedQuestion ? ' search-panel-body--active' : ''}`} aria-live="polite">
+          {!searchedQuestion ? <div className="search-empty-state">
+            <div className="search-empty-icon" aria-hidden="true">⌕</div>
             <h3>试着检索一个知识库问题</h3>
             <p>这里直接展示相近的知识块，不调用回答模型。</p>
-            <div className="qa-examples" aria-label="示例问题">
+            <div className="search-examples" aria-label="示例问题">
               {EXAMPLES.map((example) => <button key={example} type="button" onClick={() => setQuestion(example)}>{example}</button>)}
             </div>
           </div> : <>
             <p className="search-query">“{searchedQuestion}” 的检索结果</p>
             {isSearching ? <p className="search-feedback">正在检索知识库…</p>
-              : error ? <p className="qa-answer-error" role="alert">{error}</p>
+              : error ? <p className="search-error" role="alert">{error}</p>
               : references.length === 0 ? <p className="search-feedback">没有找到相关知识块。</p>
               : <ol className="search-results">
                 {references.map((reference) => <li className="search-result" key={reference.id}>
@@ -104,9 +104,9 @@ export function KnowledgeSearchPage() {
           </>}
         </div>
 
-        <form className="qa-composer" onSubmit={handleSubmit}>
+        <form className="search-form" onSubmit={handleSubmit}>
           <label className="sr-only" htmlFor="search-question">输入检索问题</label>
-          <div className="qa-composer-box">
+          <div className="search-form-box">
             <textarea id="search-question" rows={2} value={question} placeholder="输入你想检索的知识库问题…"
               onChange={(event) => setQuestion(event.target.value)}
               onKeyDown={(event) => {

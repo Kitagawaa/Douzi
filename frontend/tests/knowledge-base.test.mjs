@@ -108,18 +108,7 @@ test('reports file deletion failure from the backend', async (t) => {
   await assert.rejects(knowledgeApi.deleteKnowledgeFile('售后政策'), /文件未删除/)
 })
 
-test('asks knowledge question with selected top-k and returns scored references', async (t) => {
-  const result = { answer: '满 99 元包邮。', references: [{ id: 8, source_file: 'shipping.md', score: 0.71 }] }
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, '/api/kb/ask')
-    assert.equal(options.method, 'POST')
-    assert.deepEqual(JSON.parse(options.body), { question: '邮费是多少？', top_k: 2 })
-    return Response.json(result)
-  })
-  assert.deepEqual(await knowledgeApi.askKnowledge('邮费是多少？', 2), result)
-})
-
-test('searches knowledge without invoking the answer endpoint', async (t) => {
+test('searches knowledge with selected top-k and returns references', async (t) => {
   const result = { references: [{ id: 8, source_file: 'shipping.md', score: 0.71 }] }
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/api/kb/search')
@@ -149,4 +138,136 @@ test('audits vector IDs and surfaces scan failures', async (t) => {
   assert.deepEqual(await knowledgeApi.auditVectorStore(), result)
   globalThis.fetch = async () => Response.json({ detail: '核对失败' }, { status: 502 })
   await assert.rejects(knowledgeApi.auditVectorStore(), /核对失败/)
+})
+
+test('loads the selected candidate status and page with cancellation', async (t) => {
+  const controller = new AbortController()
+  const result = { total: 21, items: [{ id: 9, batch_no: 'mine-test', source_ref: 'conv:3',
+    question: '邮费？', answer: '满99元包邮。', status: 'kept', created_at: '2026-10-25T00:00:00Z' }] }
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/kb/mining/staging?status=kept&offset=20&limit=20')
+    assert.equal(options.signal, controller.signal)
+    return Response.json(result)
+  })
+  assert.deepEqual(await knowledgeApi.getMiningCandidates('kept', 20, controller.signal), result)
+})
+
+test('keeps an empty candidate page distinct from a failed request', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ total: 0, items: [] }))
+  assert.deepEqual(await knowledgeApi.getMiningCandidates('approved', 0), { total: 0, items: [] })
+  globalThis.fetch = async () => Response.json({ detail: '无法读取候选问答。' }, { status: 503 })
+  await assert.rejects(knowledgeApi.getMiningCandidates('approved', 0), /无法读取候选问答/)
+})
+
+test('provides a readable candidate error for a non-JSON failure', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Bad Gateway', { status: 502 }))
+  await assert.rejects(knowledgeApi.getMiningCandidates('kept', 0), /候选问答加载失败/)
+})
+
+test('starts full extraction with an empty range and preserves returned counts', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/kb/mining/extract')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers['Content-Type'], 'application/json')
+    assert.deepEqual(JSON.parse(options.body), {})
+    return Response.json({ batch_no: 'mine-full', selected: 40, processed: 39,
+      skipped_conversations: [8], extracted: 12, kept: 9, discarded: 3, warning: null })
+  })
+  assert.deepEqual(await knowledgeApi.extractHistory({}), { batch_no: 'mine-full', selected: 40, processed: 39,
+    skipped_conversations: [8], extracted: 12, kept: 9, discarded: 3, warning: null })
+})
+
+test('submits only the chosen dates and conversation count', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.deepEqual(JSON.parse(options.body), { start_date: '2026-10-01', end_date: '2026-10-25', limit: 5 })
+    return Response.json({ batch_no: 'mine-filter', selected: 0, processed: 0,
+      skipped_conversations: [], extracted: 0, kept: 0, discarded: 0, warning: null })
+  })
+  assert.equal((await knowledgeApi.extractHistory({ start_date: '2026-10-01', end_date: '2026-10-25', limit: 5 })).selected, 0)
+})
+
+test('preserves saved partial extraction and its warning', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ batch_no: 'mine-partial', selected: 40, processed: 20,
+    skipped_conversations: [], extracted: 2, kept: 0, discarded: 0, warning: '部分完成，已保存候选尚未查重。' }))
+  const result = await knowledgeApi.extractHistory({ limit: 40 })
+  assert.equal(result.extracted, 2)
+  assert.equal(result.kept, 0)
+  assert.equal(result.warning, '部分完成，已保存候选尚未查重。')
+})
+
+test('reports extraction errors without retrying a request that may have saved candidates', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    return new Response('Bad Gateway', { status: 502 })
+  })
+  await assert.rejects(knowledgeApi.extractHistory({}), /无法确认抽取结果/)
+  assert.equal(calls, 1)
+  globalThis.fetch = async () => Response.json({ detail: '历史对话抽取失败，请检查模型服务。' }, { status: 502 })
+  await assert.rejects(knowledgeApi.extractHistory({ limit: 5 }), /请检查模型服务/)
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }
+  await assert.rejects(knowledgeApi.extractHistory({}), /无法确认抽取结果/)
+})
+
+test('loads a candidate source conversation by candidate id with cancellation', async (t) => {
+  const controller = new AbortController()
+  const result = { conversation_id: 3, messages: [{ id: 8, role: 'user', content: '邮费？', created_at: '2026-10-25T00:00:00Z' }] }
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/kb/mining/staging/9/conversation')
+    assert.equal(options.signal, controller.signal)
+    return Response.json(result)
+  })
+  assert.deepEqual(await knowledgeApi.getCandidateConversation(9, controller.signal), result)
+})
+
+test('distinguishes a missing source from an empty saved conversation', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ conversation_id: 3, messages: [] }))
+  assert.deepEqual(await knowledgeApi.getCandidateConversation(9), { conversation_id: 3, messages: [] })
+  globalThis.fetch = async () => Response.json({ detail: '来源会话不存在或已删除。' }, { status: 404 })
+  await assert.rejects(knowledgeApi.getCandidateConversation(9), /来源会话不存在或已删除/)
+})
+
+test('reports a readable source-conversation service error', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Bad Gateway', { status: 502 }))
+  await assert.rejects(knowledgeApi.getCandidateConversation(9), /来源对话加载失败/)
+})
+
+test('approves only the confirmed candidate and returns vectorization result', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/kb/mining/staging/9/approve')
+    assert.equal(options.method, 'POST')
+    return Response.json({ imported: 1, vectorized: 1, warning: null })
+  })
+  assert.deepEqual(await knowledgeApi.reviewMiningCandidate(9, 'approve'), { imported: 1, vectorized: 1, warning: null })
+})
+
+test('rejects a candidate without parsing an empty response', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, '/api/kb/mining/staging/9/reject')
+    assert.equal(options.method, 'POST')
+    return new Response(null, { status: 204 })
+  })
+  assert.equal(await knowledgeApi.reviewMiningCandidate(9, 'reject'), null)
+})
+
+test('keeps committed approval and its incomplete vectorization warning', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ imported: 1, vectorized: null, warning: '已采纳入库，无法确认向量化完成数。' }))
+  assert.deepEqual(await knowledgeApi.reviewMiningCandidate(9, 'approve'), {
+    imported: 1, vectorized: null, warning: '已采纳入库，无法确认向量化完成数。',
+  })
+})
+
+test('surfaces candidate review conflicts for either action', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: '候选不在待审核状态，可能已经处理过。' }, { status: 409 }))
+  await assert.rejects(knowledgeApi.reviewMiningCandidate(9, 'approve'), /候选不在待审核状态/)
+  await assert.rejects(knowledgeApi.reviewMiningCandidate(9, 'reject'), /候选不在待审核状态/)
+})
+
+test('does not automatically retry uncertain review results', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => { calls++; throw new TypeError('Failed to fetch') })
+  await assert.rejects(knowledgeApi.reviewMiningCandidate(9, 'approve'), /无法确认审核结果/)
+  assert.equal(calls, 1)
+  globalThis.fetch = async () => new Response('Bad Gateway', { status: 502 })
+  await assert.rejects(knowledgeApi.reviewMiningCandidate(9, 'reject'), /无法确认审核结果/)
 })

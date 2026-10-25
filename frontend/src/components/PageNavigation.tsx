@@ -1,4 +1,4 @@
-export type Page = 'chat' | 'knowledge' | 'vector-store' | 'knowledge-search' | 'knowledge-qa'
+export type Page = 'chat' | 'knowledge' | 'knowledge-mining' | 'vector-store' | 'knowledge-search'
 
 interface PageNavigationProps {
   page: Page
@@ -20,6 +20,12 @@ export function PageNavigation({ page, onNavigate }: PageNavigationProps) {
         </svg>
         <span>知识库</span>
       </button>
+      <button type="button" className={`navigation-item${page === 'knowledge-mining' ? ' navigation-item--active' : ''}`} aria-current={page === 'knowledge-mining' ? 'page' : undefined} onClick={() => onNavigate('knowledge-mining')}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 4h13v11H9l-5 4V4Z M8 8h5 M17 18h4 M19 16v4" />
+        </svg>
+        <span>对话知识</span>
+      </button>
       <button type="button" className={`navigation-item${page === 'vector-store' ? ' navigation-item--active' : ''}`} aria-current={page === 'vector-store' ? 'page' : undefined} onClick={() => onNavigate('vector-store')}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5 M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7" />
@@ -31,12 +37,6 @@ export function PageNavigation({ page, onNavigate }: PageNavigationProps) {
           <circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" />
         </svg>
         <span>知识检索</span>
-      </button>
-      <button type="button" className={`navigation-item${page === 'knowledge-qa' ? ' navigation-item--active' : ''}`} aria-current={page === 'knowledge-qa' ? 'page' : undefined} onClick={() => onNavigate('knowledge-qa')}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M5 5h14v11H9l-4 3V5Z M9 9h6 M9 12h4" />
-        </svg>
-        <span>知识问答</span>
       </button>
     </nav>
   )

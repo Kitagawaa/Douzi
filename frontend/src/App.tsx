@@ -10,7 +10,7 @@ import {
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
-import { KnowledgeQaPage } from './components/KnowledgeQaPage'
+import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
@@ -31,9 +31,9 @@ const WELCOME_MESSAGE: ChatMessage = {
 }
 
 function pageFromPath(path: string): Page {
+  if (path === '/kb/mining') return 'knowledge-mining'
   if (path === '/kb/vectors') return 'vector-store'
   if (path === '/kb/search') return 'knowledge-search'
-  if (path === '/kb/ask') return 'knowledge-qa'
   if (path === '/kb') return 'knowledge'
   return 'chat'
 }
@@ -60,7 +60,7 @@ function App() {
 
   function handleNavigate(nextPage: Page) {
     if (nextPage === page) return
-    const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : nextPage === 'knowledge-qa' ? '/kb/ask' : '/'
+    const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'knowledge-mining' ? '/kb/mining' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : '/'
     window.history.pushState(null, '', path)
     setPage(nextPage)
   }
@@ -130,7 +130,7 @@ function App() {
     <main className="chat-page">
       <div className={`page-workspace${page !== 'chat' ? ' page-workspace--knowledge' : ''}`}>
       <PageNavigation page={page} onNavigate={handleNavigate} />
-      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : page === 'knowledge-qa' ? <KnowledgeQaPage /> : <section className="chat-panel">
+      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'knowledge-mining' ? <KnowledgeMiningPage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : <section className="chat-panel">
         <header className="chat-header">
           <div className="service-mark"><ServiceIcon /></div>
           <div>

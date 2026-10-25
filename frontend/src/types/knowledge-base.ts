@@ -75,11 +75,60 @@ export interface KnowledgeReference {
   answer: string
 }
 
-export interface KnowledgeAnswer {
-  answer: string
+export interface KnowledgeSearchResult {
   references: KnowledgeReference[]
 }
 
-export interface KnowledgeSearchResult {
-  references: KnowledgeReference[]
+export type CandidateStatus = 'kept' | 'approved' | 'rejected' | 'discarded' | 'extracted'
+
+export interface MiningCandidate {
+  id: number
+  batch_no: string
+  source_ref: string | null
+  question: string
+  answer: string
+  status: CandidateStatus
+  created_at: string
+}
+
+export interface MiningCandidateList {
+  items: MiningCandidate[]
+  total: number
+}
+
+export interface HistoryQuery {
+  start_date?: string
+  end_date?: string
+  limit?: number
+}
+
+export interface ExtractionResult {
+  batch_no: string
+  selected: number
+  processed: number
+  skipped_conversations: number[]
+  extracted: number
+  kept: number
+  discarded: number
+  warning: string | null
+}
+
+export interface SourceMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+}
+
+export interface SourceConversation {
+  conversation_id: number
+  messages: SourceMessage[]
+}
+
+export type CandidateReviewAction = 'approve' | 'reject'
+
+export interface ApprovalResult {
+  imported: number
+  vectorized: number | null
+  warning: string | null
 }

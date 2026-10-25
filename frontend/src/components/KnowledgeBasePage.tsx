@@ -8,7 +8,7 @@ import { KnowledgeStatusPanel } from './KnowledgeStatusPanel'
 import { UploadMarkdownDialog } from './UploadMarkdownDialog'
 
 const TYPE_LABELS: Record<string, string> = {
-  faq: '常见问答', policy: '政策条款', manual: '售后手册', spec: '商品规格',
+  faq: '常见问答', policy: '政策条款', manual: '售后手册', spec: '商品规格', mined: '历史抽取',
 }
 
 function errorText(error: unknown): string {
@@ -135,7 +135,7 @@ export function KnowledgeBasePage() {
   return (
     <section className="knowledge-page" aria-labelledby="knowledge-title">
       <header className="knowledge-heading">
-        <div><h1 id="knowledge-title">知识库</h1><p>查看已入库的知识文件与切块</p></div>
+        <div><h1 id="knowledge-title">知识库</h1><p>查看已入库的知识来源与切块</p></div>
         <div className="knowledge-heading-actions">
           <button className="kb-button" type="button" onClick={() => setUploadOpen(true)}>上传材料</button>
           <button className="kb-button" type="button" disabled={loading || chunksLoading || deletingFile} onClick={refreshData}>
@@ -150,14 +150,14 @@ export function KnowledgeBasePage() {
 
       <section className="kb-section" aria-labelledby="knowledge-files-title" aria-busy={loading}>
         <div className="kb-section-heading">
-          <h2 id="knowledge-files-title">知识文件</h2>
-          {!loading && !error && <span className="kb-summary">{files.length} 份文件</span>}
+          <h2 id="knowledge-files-title">知识来源</h2>
+          {!loading && !error && <span className="kb-summary">{files.length} 个来源</span>}
         </div>
         <p className="kb-description">来自已保存的知识库数据，字符数为各切块正文的总和。</p>
-        {error ? <p className="kb-error" role="alert">{error}</p> : loading ? <p className="kb-empty" role="status">正在读取知识文件…</p> : files.length === 0 ? <p className="kb-empty">暂无已入库的知识文件。</p> : (
+        {error ? <p className="kb-error" role="alert">{error}</p> : loading ? <p className="kb-empty" role="status">正在读取知识来源…</p> : files.length === 0 ? <p className="kb-empty">暂无已入库的知识来源。</p> : (
           <div className="kb-table-scroll">
             <table className="knowledge-files-table">
-              <thead><tr><th scope="col">文件名称</th><th scope="col">类型</th><th scope="col">正文字符数</th><th scope="col">操作</th></tr></thead>
+              <thead><tr><th scope="col">来源名称</th><th scope="col">类型</th><th scope="col">正文字符数</th><th scope="col">操作</th></tr></thead>
               <tbody>{files.map((item) => (
                 <tr key={`${item.source_file}:${item.content_type}`} className={selectedFile === item.source_file ? 'knowledge-file--selected' : undefined}>
                   <td className="knowledge-file-name">{item.source_file}</td>
@@ -168,8 +168,8 @@ export function KnowledgeBasePage() {
                       aria-label={`查看 ${item.source_file}`} aria-haspopup="dialog"
                       onClick={() => { setChunksResult(null); setSelectedFile(item.source_file) }}>查看</button>
                     <button className="kb-button kb-button--small knowledge-delete-button" type="button" disabled={deletingFile}
-                      aria-label={`删除文件 ${item.source_file}`}
-                      onClick={() => { setConfirmingFile(item.source_file); setFileDeleteError('') }}>删除文件</button>
+                      aria-label={`删除来源 ${item.source_file}`}
+                      onClick={() => { setConfirmingFile(item.source_file); setFileDeleteError('') }}>删除来源</button>
                   </div></td>
                 </tr>
               ))}</tbody>
@@ -188,14 +188,14 @@ export function KnowledgeBasePage() {
             event.currentTarget.close()
           }
         }}>
-          <h2 id="delete-file-title">删除知识文件</h2>
-          <p>确定删除「{confirmingFile}」吗？将删除 {files.find((file) => file.source_file === confirmingFile)?.chunks ?? '该文件所有'} 个知识块及其向量，此操作无法撤销。</p>
+          <h2 id="delete-file-title">删除知识来源</h2>
+          <p>确定删除「{confirmingFile}」吗？将删除 {files.find((file) => file.source_file === confirmingFile)?.chunks ?? '该来源所有'} 个知识块及其向量，此操作无法撤销。</p>
           <div className="knowledge-delete-confirm-actions">
             <button className="kb-button kb-button--small" type="button" autoFocus disabled={deletingFile}
               onClick={() => fileDialogRef.current?.close()}>取消</button>
             <button className="kb-button kb-button--small knowledge-delete-button" type="button"
               disabled={deletingFile} onClick={() => void confirmDeleteFile()}>
-              {deletingFile ? '删除中…' : '确认删除文件'}
+              {deletingFile ? '删除中…' : '确认删除来源'}
             </button>
           </div>
           {fileDeleteError && <p className="kb-error" role="alert">{fileDeleteError}</p>}

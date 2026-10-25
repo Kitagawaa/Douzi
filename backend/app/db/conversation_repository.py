@@ -102,6 +102,32 @@ async def list_messages(conversation_id: int) -> list[Message]:
         return list(result)
 
 
+async def list_conversation_page(
+    *, start_at: datetime | None = None, end_at: datetime | None = None,
+    after_id: int = 0, limit: int = 100,
+) -> list[Conversation]:
+    """按 ID 分页读取指定时间范围的会话，不维护已抽取标记。"""
+    statement = select(Conversation).where(Conversation.id > after_id)
+    # 日期转换由调用方负责；数据库使用左闭右开的时间范围。
+    if start_at is not None:
+        statement = statement.where(Conversation.created_at >= start_at)
+    if end_at is not None:
+        statement = statement.where(Conversation.created_at < end_at)
+    async with get_session() as session:
+        return list(await session.scalars(statement.order_by(Conversation.id).limit(limit)))
+
+
+async def list_messages_for_conversations(conversation_ids: list[int]) -> list[Message]:
+    """一次查询一页会话的原始消息，角色与内容筛选交给业务层。"""
+    if not conversation_ids:
+        return []
+    statement = select(Message).where(Message.conversation_id.in_(conversation_ids)).order_by(
+        Message.conversation_id, Message.id,
+    )
+    async with get_session() as session:
+        return list(await session.scalars(statement))
+
+
 def _generate_ticket_no() -> str:
     """生成便于识别且不易重复的工单编号。"""
     timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
