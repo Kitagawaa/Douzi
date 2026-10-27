@@ -20,8 +20,16 @@ class Settings(BaseSettings):
     embed_base_url: str = "https://api.siliconflow.cn/v1"
     embed_model: str = "Qwen/Qwen3-Embedding-0.6B"
     embed_dimensions: int = 1024
-    # COSINE 相似度最低分；依据当前模型的召回评估调整。
-    retrieval_min_score: float = Field(default=0.57, ge=-1, le=1)
+    # 精排与 Embedding 共用账号 Key，但使用独立接口和模型。
+    rerank_base_url: str = "https://api.siliconflow.cn/v1"
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    # 单路召回数、融合候选数与 RRF 平滑参数独立配置。
+    retrieval_recall_k: int = Field(default=50, ge=1, le=16384)
+    retrieval_fusion_k: int = Field(default=50, ge=1, le=16384)
+    retrieval_rrf_k: int = Field(default=60, ge=1, le=16384)
+    retrieval_rerank_top_k: int = Field(default=10, ge=1, le=16384)
+    # 最高精排分的整批证据门槛；依据项目标注样例校准。
+    retrieval_rerank_min_score: float = Field(default=0.3, ge=0, le=1)
     # 本地运行后端时，通过宿主机端口连接 Milvus。
     milvus_uri: str = "http://localhost:19530"
     database_url: str = "postgresql+asyncpg://douzi:douzi@localhost:5432/douzi"

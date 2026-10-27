@@ -20,12 +20,12 @@ logger = logging.getLogger(__name__)
 
 @router.post("/search", response_model=KnowledgeSearchResponse)
 async def search_knowledge(req: KnowledgeQueryRequest) -> dict:
-    """只返回知识块召回结果，不调用回答模型。"""
+    """返回混合召回后精排的知识块，不调用回答模型。"""
     try:
         return {"references": await retrieval.search_knowledge(req.question, req.top_k)}
     except Exception as exc:
         logger.exception("知识检索失败")
-        raise HTTPException(status_code=502, detail="知识检索失败，请检查 Embedding、Milvus 和 PostgreSQL 服务后重试。") from exc
+        raise HTTPException(status_code=502, detail="知识检索失败，请检查 Embedding、Milvus、PostgreSQL 和精排服务后重试。") from exc
 
 
 @router.post("/upload", response_model=UploadResult)

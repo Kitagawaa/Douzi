@@ -43,7 +43,12 @@ def test_customer_service_prompt_routes_each_query_type_to_the_right_tool() -> N
     system_prompt = messages[0].content
 
     assert "订单状态、金额、下单时间和商品名时，使用 query_order" in system_prompt
-    assert "商品价格、库存和规格时，使用 query_product" in system_prompt
+    assert "商品价格和库存时，使用 query_product" in system_prompt
     assert "物流状态、当前位置和时间线时，使用物流查询工具 query_logistics" in system_prompt
     assert "缺少商品名时先询问，不要猜测" in system_prompt
     assert "工具返回失败时如实说明查询失败" in system_prompt
+
+
+def test_model_specifications_use_knowledge():
+    from app.core.prompts import CUSTOMER_SERVICE_SYSTEM_PROMPT
+    assert "型号参数、商品规格" in CUSTOMER_SERVICE_SYSTEM_PROMPT

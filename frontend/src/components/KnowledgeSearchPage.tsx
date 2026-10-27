@@ -6,7 +6,7 @@ import type { KnowledgeReference } from '../types/knowledge-base'
 const EXAMPLES = ['邮费是多少？', '退货多久能退款？', '会员有什么权益？']
 
 export function KnowledgeSearchPage() {
-  const [topK, setTopK] = useState(5)
+  const [topK, setTopK] = useState(10)
   const [question, setQuestion] = useState('')
   const [searchedQuestion, setSearchedQuestion] = useState('')
   const [references, setReferences] = useState<KnowledgeReference[]>([])
@@ -35,7 +35,7 @@ export function KnowledgeSearchPage() {
     <header className="search-heading">
       <div>
         <h1 id="search-title">知识检索</h1>
-        <p>输入问题，查看知识库召回的原文块与相似度。</p>
+        <p>输入问题，查看知识库混合召回并精排后的原文块与相关性分数。</p>
       </div>
       <span className="kb-stage">独立检索 · 不生成回答</span>
     </header>
@@ -50,8 +50,8 @@ export function KnowledgeSearchPage() {
           </div>
         </div>
         <div className="search-setting-block">
-          <label htmlFor="search-top-k">召回知识块数量</label>
-          <p>按相似度最多取回多少个知识块</p>
+          <label htmlFor="search-top-k">最终知识块数量</label>
+          <p>精排后最多返回多少个知识块</p>
           <div className="search-top-k-control">
             <input id="search-top-k" type="range" min="1" max="10" value={topK}
               onChange={(event) => setTopK(Number(event.target.value))} />
@@ -60,8 +60,8 @@ export function KnowledgeSearchPage() {
         </div>
         <div className="search-setting-block search-setting-block--quiet">
           <span className="search-setting-label">检索方式</span>
-          <strong>Dense 向量检索</strong>
-          <p>使用当前知识库的语义向量</p>
+          <strong>混合检索 + 精排</strong>
+          <p>语义与关键词召回后，按模型相关性精排</p>
         </div>
         <p className="search-settings-note">检索只读取知识库，不修改知识块或向量。</p>
       </aside>
@@ -92,7 +92,7 @@ export function KnowledgeSearchPage() {
                 {references.map((reference) => <li className="search-result" key={reference.id}>
                   <div className="search-result-heading">
                     <span className="search-result-title">{reference.questions || reference.section_path || reference.category}</span>
-                    <span className="search-result-score">相似度 {reference.score.toFixed(4)}</span>
+                    <span className="search-result-score">精排分数 {reference.score.toFixed(4)}</span>
                   </div>
                   <p className="search-result-source">{reference.source_file || '未标记来源'} · {reference.section_path || reference.category} · ID {reference.id}</p>
                   <details className="search-result-content">

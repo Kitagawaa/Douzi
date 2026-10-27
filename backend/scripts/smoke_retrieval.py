@@ -4,31 +4,17 @@ import argparse
 import asyncio
 
 from app.core import embeddings
-from app.knowledge_base import milvus_client
-
-
-def _search(vector: list[float]) -> list[dict]:
-    """在工作线程中调用同步的 Milvus SDK。"""
-    client = milvus_client.get_client()
-    try:
-        if not client.has_collection(milvus_client.COLLECTION, timeout=milvus_client.TIMEOUT):
-            raise RuntimeError("knowledge 集合不存在，请先完成知识向量入库。")
-        client.load_collection(milvus_client.COLLECTION, timeout=milvus_client.TIMEOUT)
-        return milvus_client.search(client, vector, top_k=3)
-    finally:
-        client.close()
-
+from app.knowledge_base import retrieval
 
 async def run(question: str) -> None:
     try:
-        vector = await embeddings.embed_query(question)
-        hits = await asyncio.to_thread(_search, vector)
+        hits = await retrieval.search_knowledge(question, top_k=3)
         if not hits:
-            raise RuntimeError("Milvus 没有返回知识块。")
+            raise RuntimeError("没有可用知识证据。")
         print(f"问题：{question}\n")
         for index, hit in enumerate(hits, start=1):
-            print(f"[{index}] ID={hit['id']}  相似度={hit['score']:.4f}")
-            print(f"标题：{hit['question']}")
+            print(f"[{index}] ID={hit['id']}  精排分数={hit['score']:.4f}")
+            print(f"标题：{hit['questions']}")
             print(f"分类：{hit['category']}")
             print(f"来源：{hit['section_path']}")
             print(f"正文：{hit['answer']}\n")

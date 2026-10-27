@@ -31,7 +31,7 @@ async def query_product(
         Field(description="商品名称或关键词，例如 猫爬架"),
     ],
 ) -> dict:
-    """根据商品名称查询价格、库存和规格。返回 Mock 数据。"""
+    """根据商品名称查询价格和库存。返回 Mock 数据；型号规格请使用 query_faq 查询知识库。"""
     rng = Random(product_name)
     return {
         "product_name": product_name,

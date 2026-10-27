@@ -78,13 +78,14 @@ class KnowledgeQueryRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     question: str = Field(min_length=1, max_length=1000)
-    top_k: int = Field(default=5, ge=1, le=10)
+    top_k: int = Field(default=10, ge=1, le=10)
 
 
 class KnowledgeReference(BaseModel):
     id: int
     source_file: str | None
     score: float
+    score_type: str = "RERANK"
     category: str
     section_path: str
     questions: str

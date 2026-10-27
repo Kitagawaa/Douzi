@@ -18,8 +18,12 @@ def _upsert_batch(rows: list[dict]) -> None:
 
 
 async def _vectorize_batch(chunks: list) -> int:
-    texts = [f"{chunk.category}\n{chunk.questions}\n{chunk.answer}" for chunk in chunks]
+    # 每个知识块独立生成一段文本；先检查整批长度，再调用付费 Embedding 服务。
+    # Milvus 写入时也调用同一拼接方法生成 text，保证 dense 与 BM25 内容一致。
+    texts = [milvus_client.build_search_text(chunk.category, chunk.questions, chunk.answer)
+             for chunk in chunks]
     vectors = await embeddings.embed_texts(texts)
+    # 保留原文字段；_upsert_batch 内补充 text，sparse 交给 Milvus 的 BM25 函数生成。
     rows = [
         {
             "id": chunk.id,
@@ -33,6 +37,7 @@ async def _vectorize_batch(chunks: list) -> int:
         for chunk, vector in zip(chunks, vectors, strict=True)
     ]
     await asyncio.to_thread(_upsert_batch, rows)
+    # 只有 Milvus 写入成功才标记 done；中途失败的 pending 可按相同 ID 覆盖补跑。
     for chunk in chunks:
         await knowledge_repository.mark_chunk_vectorized(chunk.id)
     return len(chunks)

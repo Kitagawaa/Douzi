@@ -16,28 +16,6 @@ def anyio_backend():
     return "asyncio"
 
 
-@pytest.mark.anyio
-async def test_search_preserves_rank_and_filters_stale_chunks(monkeypatch):
-    embed = AsyncMock(return_value=[0.1] * 1024)
-    monkeypatch.setattr(embeddings, "embed_query", embed)
-    monkeypatch.setattr(retrieval, "_search_hits", lambda vector, top_k: [
-        {"id": 2, "score": 0.82}, {"id": 3, "score": 0.75}, {"id": 1, "score": 0.71},
-    ])
-    get_saved = AsyncMock(return_value={
-        2: SimpleNamespace(source_file="a.md", category="配送", section_path=None, questions="邮费", answer="满 99 包邮"),
-        1: SimpleNamespace(source_file="b.md", category="售后", section_path="退货", questions="退货", answer="7 天内"),
-    })
-    monkeypatch.setattr(knowledge_repository, "get_vectorized_chunks_by_ids", get_saved)
-
-    result = await retrieval.search_knowledge(" 邮费是多少？ ", 3)
-
-    embed.assert_awaited_once_with("邮费是多少？")
-    get_saved.assert_awaited_once_with([2, 3, 1])
-    assert [(item["id"], item["score"]) for item in result] == [(2, 0.82), (1, 0.71)]
-    assert result[0]["section_path"] == ""
-    assert result[0]["answer"] == "满 99 包邮"
-
-
 def test_search_api_validates_and_returns_references(monkeypatch):
     search = AsyncMock(return_value=[])
     monkeypatch.setattr(kb.retrieval, "search_knowledge", search)
@@ -64,27 +42,110 @@ def test_standalone_knowledge_answer_endpoint_is_removed():
 
 
 @pytest.mark.anyio
-async def test_min_score_filters_before_reading_body_and_keeps_boundary(monkeypatch):
-    monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[0.1] * 1024))
-    monkeypatch.setattr(retrieval, "_search_hits", lambda *_: [
-        {"id": 1, "score": 0.8}, {"id": 2, "score": 0.6}, {"id": 3, "score": 0.59},
-    ])
-    saved = AsyncMock(return_value={i: SimpleNamespace(
-        source_file="a.md", category="配送", section_path="运费", questions="邮费", answer="规则",
-    ) for i in (1, 2)})
-    monkeypatch.setattr(knowledge_repository, "get_vectorized_chunks_by_ids", saved)
-    result = await retrieval.search_knowledge("邮费", 3, min_score=0.6)
-    assert [row["id"] for row in result] == [1, 2]
-    saved.assert_awaited_once_with([1, 2])
+@pytest.mark.parametrize('score,kept', [(0.29, False), (0.3, True), (0.31, True)])
+async def test_rerank_mapping_and_batch_gate(monkeypatch, score, kept):
+    from app.core import reranker
+    monkeypatch.setattr(embeddings, 'embed_query', AsyncMock(return_value=[0.1] * 1024))
+    calls = []
+    def recall(*args, **kwargs):
+        calls.append((args, kwargs))
+        return [{'id': 1, 'score': .03}, {'id': 99, 'score': .02}, {'id': 2, 'score': .01}]
+    monkeypatch.setattr(retrieval, '_search_hits', recall)
+    monkeypatch.setattr(knowledge_repository, 'get_vectorized_chunks_by_ids', AsyncMock(return_value={
+        i: SimpleNamespace(source_file='a', category='分类', section_path='章节', questions=f'问题{i}', answer=f'答案{i}')
+        for i in (1, 2)}))
+    rank = AsyncMock(return_value=[{'index': 1, 'relevance_score': score}, {'index': 0, 'relevance_score': .01}])
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    monkeypatch.setattr(retrieval.settings, 'retrieval_rerank_min_score', .3)
+    result = await retrieval.search_knowledge(' 问题 ', top_k=2)
+    assert calls[0][0][2] == 50
+    rank.assert_awaited_once_with('问题', ['分类\n问题1\n答案1', '分类\n问题2\n答案2'], top_n=2)
+    assert [r['id'] for r in result] == ([2, 1] if kept else [])
+    if kept:
+        assert result[0]['score_type'] == 'RERANK'
+        assert result[0]['rrf_score'] == .01
+        assert result[0]['answer'] == '答案2'
 
 
 @pytest.mark.anyio
-async def test_all_low_scores_skip_database_read(monkeypatch):
-    monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[0.1] * 1024))
-    monkeypatch.setattr(retrieval, "_search_hits", lambda *_: [{"id": 1, "score": 0.2}])
-    monkeypatch.setattr(retrieval.settings, "retrieval_min_score", 0.6)
-    saved = AsyncMock()
-    monkeypatch.setattr(knowledge_repository, "get_vectorized_chunks_by_ids", saved)
-    result = await retrieval.search_knowledge("无关问题", 5)
-    assert result == []
-    saved.assert_not_awaited()
+async def test_rerank_empty_skips_model(monkeypatch):
+    from app.core import reranker
+    monkeypatch.setattr(embeddings, 'embed_query', AsyncMock(return_value=[.1] * 1024))
+    monkeypatch.setattr(retrieval, '_search_hits', lambda *a, **k: [])
+    rank = AsyncMock()
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    assert await retrieval.search_knowledge('问题') == []
+    rank.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_rerank_failure_propagates_and_default_limit(monkeypatch):
+    from app.core import reranker
+    monkeypatch.setattr(embeddings, 'embed_query', AsyncMock(return_value=[.1] * 1024))
+    monkeypatch.setattr(retrieval, '_search_hits', lambda *a, **k: [{'id': 1, 'score': .03}])
+    monkeypatch.setattr(knowledge_repository, 'get_vectorized_chunks_by_ids', AsyncMock(return_value={
+        1: SimpleNamespace(source_file='a', category='', section_path='', questions='问题', answer='答案')}))
+    rank = AsyncMock(side_effect=TimeoutError('rerank unavailable'))
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    with pytest.raises(TimeoutError):
+        await retrieval.search_knowledge('问题')
+    assert rank.call_args.kwargs['top_n'] == 1
+
+
+@pytest.mark.anyio
+async def test_rerank_default_top_ten(monkeypatch):
+    from app.core import reranker
+    monkeypatch.setattr(embeddings, 'embed_query', AsyncMock(return_value=[.1] * 1024))
+    monkeypatch.setattr(retrieval, '_search_hits', lambda *a, **k: [{'id': i, 'score': .03} for i in range(12)])
+    monkeypatch.setattr(knowledge_repository, 'get_vectorized_chunks_by_ids', AsyncMock(return_value={
+        i: SimpleNamespace(source_file='a', category='', section_path='', questions=str(i), answer='答案') for i in range(12)}))
+    rank = AsyncMock(return_value=[{'index': i, 'relevance_score': .9} for i in range(10)])
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    result = await retrieval.search_knowledge('问题')
+    assert len(result) == 10
+    assert len(rank.call_args.args[1]) == 12
+    assert rank.call_args.kwargs['top_n'] == 10
+
+
+@pytest.mark.anyio
+async def test_blank_question_skips_embedding(monkeypatch):
+    embed = AsyncMock()
+    monkeypatch.setattr(embeddings, 'embed_query', embed)
+    assert await retrieval.search_knowledge(' ') == []
+    embed.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('strategy,score_type', [('vector', 'COSINE'), ('bm25', 'BM25'), ('hybrid', 'RRF')])
+async def test_comparison_modes_skip_rerank_and_keep_raw_scores(monkeypatch, strategy, score_type):
+    from app.core import reranker
+    embed = AsyncMock(return_value=[.1] * 1024)
+    rank = AsyncMock()
+    monkeypatch.setattr(embeddings, 'embed_query', embed)
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    calls = []
+    def recall(*args):
+        calls.append(args)
+        return [{'id': 2, 'score': .01}, {'id': 99, 'score': .001}]
+    monkeypatch.setattr(retrieval, '_search_hits', recall)
+    monkeypatch.setattr(knowledge_repository, 'get_vectorized_chunks_by_ids', AsyncMock(return_value={
+        2: SimpleNamespace(source_file='a', category='', section_path='章节', questions='问题', answer='当前正文')}))
+    result = await retrieval.search_knowledge(' 问题 ', top_k=3, strategy=strategy)
+    assert [(r['id'], r['score'], r['score_type']) for r in result] == [(2, .01, score_type)]
+    assert calls[0][1:] == ('问题', 3, strategy)
+    rank.assert_not_awaited()
+    if strategy == 'bm25':
+        embed.assert_not_awaited()
+    else:
+        embed.assert_awaited_once_with('问题')
+
+
+@pytest.mark.anyio
+async def test_unknown_strategy_is_rejected():
+    with pytest.raises(ValueError, match='策略'):
+        await retrieval.search_knowledge('问题', strategy='invalid')
+
+
+def test_default_rerank_threshold_is_point_three():
+    from app.config import Settings
+    assert Settings.model_fields['retrieval_rerank_min_score'].default == .3

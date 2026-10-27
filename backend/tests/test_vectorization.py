@@ -105,3 +105,21 @@ async def test_vectorization_stops_on_mark_failure_and_rerun_upserts_pending(mon
 
     assert await vectorization.vectorize_pending() == 2
     assert upserted == [[1, 2, 3], [2, 3]]
+
+
+@pytest.mark.anyio
+async def test_oversized_combined_text_fails_before_embedding(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+    rows = make_rows(1)
+    rows[0].answer = "中" * 21845
+    embed = AsyncMock()
+    upsert = Mock()
+    mark = AsyncMock()
+    monkeypatch.setattr(vectorization.embeddings, "embed_texts", embed)
+    monkeypatch.setattr(vectorization, "_upsert_batch", upsert)
+    monkeypatch.setattr(vectorization.knowledge_repository, "mark_chunk_vectorized", mark)
+    with pytest.raises(ValueError, match="text"):
+        await vectorization._vectorize_batch(rows)
+    embed.assert_not_called()
+    upsert.assert_not_called()
+    mark.assert_not_called()

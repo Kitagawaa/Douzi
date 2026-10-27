@@ -37,7 +37,7 @@ async def test_knowledge_tool_converts_existing_retrieval_to_ch03_hits(monkeypat
         {"question": "运费", "answer": "满99元包邮"},
         {"question": "运费与包邮", "answer": "未满10元运费"},
     ]}
-    search.assert_awaited_once_with("邮费是多少？", top_k=5)
+    search.assert_awaited_once_with("邮费是多少？")
 
 
 @pytest.mark.anyio
@@ -74,3 +74,12 @@ async def test_blank_question_is_rejected_before_search(monkeypatch):
     with pytest.raises(ValidationError):
         await query_faq.ainvoke({"keyword": " "})
     search.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_evidence_order_places_best_at_ends(monkeypatch):
+    from app.tools.builtin.knowledge import query_faq
+    monkeypatch.setattr(retrieval, "search_knowledge", AsyncMock(return_value=[
+        {"questions": str(i), "answer": "正文"} for i in range(1, 6)]))
+    result = await query_faq.ainvoke({"keyword": "问题"})
+    assert [r["question"] for r in result["hits"]] == ["1", "3", "5", "4", "2"]

@@ -1,4 +1,4 @@
-"""客服知识查询工具：复用检索流程，返回 Ch03 的问答格式。"""
+"""客服知识查询工具：混合召回与精排后，将问答证据交给回答模型。"""
 
 from typing import Annotated
 
@@ -13,15 +13,17 @@ async def query_faq(
     keyword: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=1000),
-        Field(description="用户咨询的运费、退货、会员权益等通用知识问题，可传完整原话"),
+        Field(description="用户咨询的型号参数、商品规格、运费、退货、会员权益等知识问题，可传完整原话"),
     ],
 ) -> dict:
-    """查询知识库中的通用政策、规则、操作流程和使用说明，不需要订单号。
+    """查询知识库中的型号参数、商品规格、通用政策、规则、操作流程和使用说明，不需要订单号。
     命中返回问答原文；未命中时不能编造政策。不是具体订单或物流查询。
     """
-    references = await retrieval.search_knowledge(keyword, top_k=5)
+    references = await retrieval.search_knowledge(keyword)
     if not references:
         return {"hits": [], "message": "没有找到相关知识"}
+    # 最相关的两条分别放首尾，其余向中间排列；检索层仍保持分数降序。
+    references = references[::2] + references[1::2][::-1]
     return {
         "hits": [
             {"question": item["questions"], "answer": item["answer"]}

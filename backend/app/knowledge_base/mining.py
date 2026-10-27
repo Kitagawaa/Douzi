@@ -29,7 +29,7 @@ MAX_CONVERSATION_CHARS = 20_000
 
 
 def normalize_question(question: str) -> str:
-    """沿用课程规则：转小写、去空白及标点，中文保留；不比较答案。"""
+    """转小写、去空白及标点，中文保留；不比较答案。"""
     return _STRIP_QUESTION.sub("", question.strip().lower())
 
 
@@ -104,7 +104,7 @@ async def _save_batch(conversations: list[dict], model: BaseChatModel, stats: di
 
 
 async def _deduplicate_batch(stats: dict) -> None:
-    """所有模型批次完成后，仅对本次 extracted 做课程式问题去重。"""
+    """所有模型批次完成后，仅对本次 extracted 做问题去重。"""
     async with get_session() as session:
         rows = await staging_repository.list_batch_candidates(session, stats["batch_no"])
         seen = {normalize_question(q) for q in await knowledge_repository.list_all_questions(session)}
