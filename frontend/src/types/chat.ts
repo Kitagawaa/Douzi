@@ -5,9 +5,19 @@ export interface ChatTool {
   label: string
 }
 
+export interface Citation {
+  n: number
+  chunk_id: number
+  source_file: string | null
+  section_path: string
+  question: string
+  answer: string
+}
+
 export type ChatStreamEvent =
   | { event: 'conversation'; conversation_id: number }
   | ({ event: 'tool' } & ChatTool)
+  | { event: 'citations'; items: Citation[] }
   | { event: 'delta'; text: string }
   | { event: 'done' }
 
@@ -17,6 +27,7 @@ export interface ChatMessage {
   content: string
   isError?: boolean
   tools?: ChatTool[]
+  citations?: Citation[]
 }
 
 export interface ChatRequest {

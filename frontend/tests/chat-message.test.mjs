@@ -17,3 +17,18 @@ test('retains every tool badge separately from streamed text', () => {
   assert.equal(message.content, '订单已发货')
   assert.equal(applyChatEvent({ id: 'b', role: 'assistant', content: '' }, { event: 'delta', text: '你好' }).tools, undefined)
 })
+
+test('keeps citation snapshots on their own reply while text arrives in fragments', () => {
+  const firstSource = { n: 1, chunk_id: 12, source_file: '配送.md', section_path: '运费', question: '问', answer: '第一份原文' }
+  const secondSource = { ...firstSource, chunk_id: 24, answer: '第二份原文' }
+  let first = { id: 'first', role: 'assistant', content: '' }
+  for (const event of [
+    { event: 'citations', items: [firstSource] },
+    { event: 'delta', text: '回答[1' }, { event: 'delta', text: ']' },
+  ]) first = applyChatEvent(first, event)
+  const second = applyChatEvent({ id: 'second', role: 'assistant', content: '' },
+    { event: 'citations', items: [secondSource] })
+  assert.equal(first.content, '回答[1]')
+  assert.deepEqual(first.citations, [firstSource])
+  assert.deepEqual(second.citations, [secondSource])
+})

@@ -4,6 +4,7 @@ from typing import Literal, TypedDict
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
+from app.core.citations import Citation, prepare_citations
 from app.tools.engine import execute_tool_calls
 from app.tools.registry import get_all_tools, get_tool_spec
 
@@ -15,12 +16,14 @@ class AgentEvent(TypedDict, total=False):
         "assistant_tool_calls",
         "tool",
         "tool_result",
+        "citations",
         "delta",
         "done",
     ]
     name: str
     label: str
     text: str
+    items: list[Citation]
     message: AIMessage | ToolMessage
 
 
@@ -52,10 +55,14 @@ async def stream_agent_reply(
         }
     # 异步执行工具调用
     tool_runs = await execute_tool_calls(ai_message.tool_calls)
+    # 本轮统一编号，入库、模型证据和前端来源共用同一份快照。
+    tool_runs, citations = prepare_citations(tool_runs)
     tool_messages = [run.tool_message for run in tool_runs]
     for tool_message in tool_messages:
         # 交给上层保存每个工具调用对应的执行结果。
         yield {"event": "tool_result", "message": tool_message}
+    if citations:
+        yield {"event": "citations", "items": citations}
     final_messages = [*messages, ai_message, *tool_messages]
 
     async for chunk in model.astream(final_messages):

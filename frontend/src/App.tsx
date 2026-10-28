@@ -9,12 +9,13 @@ import {
   saveConversationId,
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
+import { CitationDialog } from './components/CitationDialog'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
 import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
-import type { ChatMessage } from './types/chat'
+import type { ChatMessage, Citation } from './types/chat'
 
 
 function ServiceIcon() {
@@ -42,6 +43,7 @@ function App() {
   const [page, setPage] = useState<Page>(() => pageFromPath(window.location.pathname))
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE])
   const [input, setInput] = useState('')
+  const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [isSending, setIsSending] = useState(false)
   const messageListRef = useRef<HTMLDivElement>(null)
   const userId = useRef(getOrCreateUserId(localStorage, () => crypto.randomUUID()))
@@ -61,12 +63,14 @@ function App() {
   function handleNavigate(nextPage: Page) {
     if (nextPage === page) return
     const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'knowledge-mining' ? '/kb/mining' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : '/'
+    setSelectedCitation(null)
     window.history.pushState(null, '', path)
     setPage(nextPage)
   }
 
   function handleNewConversation() {
     if (isSending) return
+    setSelectedCitation(null)
     clearConversationId(localStorage)
     conversationId.current = null
     setMessages([WELCOME_MESSAGE])
@@ -159,7 +163,7 @@ function App() {
                 ))}
                 {message.content ? (
                   message.role === 'assistant'
-                    ? <MessageContent content={message.content} />
+                    ? <MessageContent content={message.content} citations={message.citations} onCitation={setSelectedCitation} />
                     : <p className="user-text">{message.content}</p>
                 ) : <p className="thinking">正在输入…</p>}
               </div>
@@ -193,6 +197,7 @@ function App() {
         </div>
       </section>}
       </div>
+      {selectedCitation && <CitationDialog citation={selectedCitation} onClose={() => setSelectedCitation(null)} />}
     </main>
   )
 }

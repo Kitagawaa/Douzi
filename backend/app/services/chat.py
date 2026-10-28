@@ -5,6 +5,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.core.agent import stream_agent_reply
+from app.core.citations import Citation
 from app.core.memory import trim_history
 from app.core.prompts import CUSTOMER_SERVICE_PROMPT
 from app.db import conversation_repository
@@ -14,11 +15,12 @@ from app.db.models import Message
 class ChatEvent(TypedDict, total=False):
     """一次聊天过程中产生的事件。"""
 
-    event: Literal["conversation", "tool", "delta", "done"]
+    event: Literal["conversation", "tool", "citations", "delta", "done"]
     conversation_id: int
     name: str
     label: str
     text: str
+    items: list[Citation]
 
 
 def _to_chat_history(messages: list[Message]) -> list[HumanMessage | AIMessage]:

@@ -293,3 +293,48 @@ def test_chat_failure_saves_user_but_not_incomplete_answer(
             assert rows[-1].tool_call_id == "call_chat_1"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_chat_saves_numbered_snapshot_and_streams_matching_sources(monkeypatch, fake_repository):
+    from unittest.mock import AsyncMock
+    from app.knowledge_base import retrieval
+
+    hits = [{"id": 12, "source_file": "配送.md", "section_path": "配送 / 运费",
+             "questions": "运费怎么算？", "answer": "满99元包邮。"}]
+    monkeypatch.setattr(retrieval, "search_knowledge", AsyncMock(return_value=hits))
+
+    class FaqChatModel(FakeChatModel):
+        async def ainvoke(self, messages):
+            return AIMessage(content="", tool_calls=[{
+                "name": "query_faq", "args": {"keyword": "运费怎么算？"},
+                "id": "faq-chat", "type": "tool_call",
+            }])
+
+        async def astream(self, messages):
+            self.evidence = json.loads(messages[-1].content)
+            # 最终生成前，编号后的工具原文已保存。
+            stored = fake_repository.messages[1010][-1]
+            assert stored.role == "tool"
+            assert stored.tool_call_id == "faq-chat"
+            assert json.loads(stored.content) == self.evidence
+            yield AIMessageChunk(content="满99元包邮。[1]")
+
+    model = FaqChatModel()
+    app.dependency_overrides[get_chat_model] = lambda: model
+    try:
+        response = TestClient(app).post("/api/chat", json={
+            "user_id": "test-user", "conversation_id": 1010, "message": "运费怎么算？",
+        })
+    finally:
+        app.dependency_overrides.clear()
+    events = read_events(response.text)
+    assert [e["event"] for e in events] == ["conversation", "tool", "citations", "delta", "done"]
+    assert events[2]["items"] == model.evidence["hits"] == [{
+        "n": 1, "chunk_id": 12, "source_file": "配送.md", "section_path": "配送 / 运费",
+        "question": "运费怎么算？", "answer": "满99元包邮。",
+    }]
+    # 后续知识变化不影响本次发送、保存的来源快照。
+    hits[0]["answer"] = "已修改"
+    rows = fake_repository.messages[1010]
+    assert json.loads(rows[-2].content)["hits"][0]["answer"] == "满99元包邮。"
+    assert rows[-1].content == "满99元包邮。[1]"

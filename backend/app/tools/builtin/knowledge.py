@@ -19,7 +19,7 @@ async def query_faq(
     ],
 ) -> dict:
     """查询知识库中的型号参数、商品规格、通用政策、规则、操作流程和使用说明，不需要订单号。
-    命中返回问答原文；未命中时不能编造政策。不是具体订单或物流查询。
+    命中返回问答原文及来源信息；未命中时不能编造政策。不是具体订单或物流查询。
     """
     if settings.query_rewrite_enabled:
         rewritten = await query_rewrite.rewrite(keyword)
@@ -34,7 +34,14 @@ async def query_faq(
     references = references[::2] + references[1::2][::-1]
     return {
         "hits": [
-            {"question": item["questions"], "answer": item["answer"]}
+            {
+                # 保留知识标识和来源，供后续统一编号及展示引用。
+                "chunk_id": item["id"],
+                "source_file": item.get("source_file"),
+                "section_path": item.get("section_path") or "",
+                "question": item["questions"],
+                "answer": item["answer"],
+            }
             for item in references
         ]
     }
