@@ -123,8 +123,9 @@ async def test_faq_citations_match_model_evidence_and_precede_answer(monkeypatch
     second = {"id": 9, "questions": "退货", "answer": "退货原文", "source_file": "售后.md", "section_path": "售后 / 退货"}
     third = {"id": 12, "questions": "保修", "answer": "保修原文", "source_file": "售后.md", "section_path": "售后 / 保修"}
     async def search(question):
-        return [first, second] if question == "运费和退货" else [second, third]
-    monkeypatch.setattr(retrieval, "search_knowledge", AsyncMock(side_effect=search))
+        hits = [first, second] if question == "运费和退货" else [second, third]
+        return retrieval.RetrievalResult(hits, "matched", .9, .3, hits)
+    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(side_effect=search))
     model = FakeModel(AIMessage(content="", tool_calls=[
         {"name": "query_faq", "args": {"keyword": "运费和退货"}, "id": "faq-1", "type": "tool_call"},
         {"name": "query_faq", "args": {"keyword": "退货和保修"}, "id": "faq-2", "type": "tool_call"},
@@ -136,6 +137,7 @@ async def test_faq_citations_match_model_evidence_and_precede_answer(monkeypatch
     sources = next(e["items"] for e in events if e["event"] == "citations")
     assert [(c["chunk_id"], c["n"]) for c in sources] == [(7, 1), (9, 2), (12, 3)]
     tools = [e["message"] for e in events if e["event"] == "tool_result"]
+    assert all(t.artifact is None for t in tools)
     assert [t.tool_call_id for t in tools] == ["faq-1", "faq-2"]
     assert model.final_messages[-2:] == tools
     assert json.loads(tools[0].content)["hits"] == sources[:2]
@@ -149,8 +151,8 @@ async def test_faq_without_evidence_has_no_citations(monkeypatch, failure):
     from unittest.mock import AsyncMock
     from app.knowledge_base import retrieval
 
-    search = AsyncMock(side_effect=ConnectionError() if failure else None, return_value=[])
-    monkeypatch.setattr(retrieval, "search_knowledge", search)
+    search = AsyncMock(side_effect=ConnectionError() if failure else None, return_value=retrieval.RetrievalResult([], "no_hit", None, .3, []))
+    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
     model = FakeModel(AIMessage(content="", tool_calls=[
         {"name": "query_faq", "args": {"keyword": "未知问题"}, "id": "faq", "type": "tool_call"},
     ]))
@@ -159,6 +161,11 @@ async def test_faq_without_evidence_has_no_citations(monkeypatch, failure):
     result = model.final_messages[-1]
     if failure:
         assert result.status == "error"
+        assert result.artifact is None
         assert json.loads(result.content)["error"]["code"] == "connection_error"
     else:
         assert json.loads(result.content)["hits"] == []
+        assert result.artifact['low_confidence']['top_score'] is None
+        assert result.artifact['low_confidence']['retrieved_chunks'] == []
+        tool_event = next(e for e in events if e['event'] == 'tool_result')
+        assert tool_event['message'].artifact == result.artifact

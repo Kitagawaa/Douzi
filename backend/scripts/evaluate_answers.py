@@ -10,6 +10,7 @@ from langchain_openai import ChatOpenAI
 
 from app.config import settings
 from app.core import embeddings
+from app.knowledge_base import retrieval
 from app.tools.builtin.knowledge import query_faq
 from scripts import answer_evaluation_prompts as prompts
 from scripts.evaluate_rag import STRATEGIES, mean
@@ -255,10 +256,12 @@ def main():
     metadata = dict(dataset_hash=digest(samples), snapshot_hash=digest(snapshot),
         model=settings.chat_model, judge_model=args.judge_model, same_model=settings.chat_model == args.judge_model,
         base_url=settings.chat_base_url, generation_temperature=0, judge_temperature=0,
-        threshold=settings.retrieval_rerank_min_score,
+        threshold=retrieval.RERANK_MIN_SCORE,
         prompt_hash=hashlib.sha256(Path(prompts.__file__).read_bytes()).hexdigest(),
-        retrieval_configuration={key: getattr(settings, key) for key in
-            ('embed_model', 'embed_dimensions', 'rerank_model', 'retrieval_recall_k', 'retrieval_fusion_k', 'retrieval_rrf_k', 'retrieval_rerank_top_k')})
+        retrieval_configuration={**{key: getattr(settings, key) for key in
+            ('embed_model', 'embed_dimensions', 'rerank_model')},
+            'retrieval_recall_k': retrieval.RECALL_K, 'retrieval_fusion_k': retrieval.FUSION_K,
+            'retrieval_rrf_k': retrieval.RRF_K})
     model = ChatOpenAI(api_key=settings.chat_api_key, base_url=settings.chat_base_url,
         model=settings.chat_model, temperature=0, timeout=60, max_retries=0)
     judge = ChatOpenAI(api_key=settings.chat_api_key, base_url=settings.chat_base_url,

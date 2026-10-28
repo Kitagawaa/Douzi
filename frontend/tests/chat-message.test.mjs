@@ -32,3 +32,15 @@ test('keeps citation snapshots on their own reply while text arrives in fragment
   assert.deepEqual(first.citations, [firstSource])
   assert.deepEqual(second.citations, [secondSource])
 })
+
+test('marks a reply complete only when done arrives and preserves its sources', () => {
+  const source = { n: 1, chunk_id: 12, source_file: '配送.md', section_path: '运费', question: '问', answer: '原文' }
+  let message = { id: 'a', role: 'assistant', content: '' }
+  message = applyChatEvent(message, { event: 'citations', items: [source] })
+  message = applyChatEvent(message, { event: 'delta', text: '回答[1]' })
+  assert.equal(message.isComplete, undefined)
+  message = applyChatEvent(message, { event: 'done' })
+  assert.equal(message.isComplete, true)
+  assert.equal(message.content, '回答[1]')
+  assert.deepEqual(message.citations, [source])
+})

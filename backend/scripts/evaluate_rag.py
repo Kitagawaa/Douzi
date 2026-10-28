@@ -44,7 +44,7 @@ async def evaluate_one(sample: dict) -> dict:
     # 只检索三次；混合组与精排组共享同一份 Top-50，避免两次召回差异干扰对比。
     results = {}
     for strategy in STRATEGIES[:3]:
-        limit = settings.retrieval_fusion_k if strategy == 'hybrid' else TOP_K
+        limit = retrieval.FUSION_K if strategy == 'hybrid' else TOP_K
         results[strategy] = await retrieval._recall_candidates(question, limit, strategy)
     results['hybrid_rerank'] = await retrieval._rerank_candidates(question, results['hybrid'], TOP_K)
     strategies = {}
@@ -52,7 +52,7 @@ async def evaluate_one(sample: dict) -> dict:
         hits = candidates[:TOP_K]
         # 对照组无门槛；只有在线精排链路应用当前最高分门槛。
         accepted = bool(hits) and (strategy != 'hybrid_rerank'
-                                  or hits[0]['score'] >= settings.retrieval_rerank_min_score)
+                                  or hits[0]['score'] >= retrieval.RERANK_MIN_SCORE)
         strategies[strategy] = dict(hits=hits, metrics=measure(sample, hits),
                                     gate={'accepted': accepted})
     return {**sample, 'strategies': strategies}
@@ -130,7 +130,7 @@ def main():
     args = parser.parse_args()
     if args.per_category < 1 or args.concurrency < 1:
         parser.error('样例数量和并发必须为正整数')
-    if settings.retrieval_fusion_k < TOP_K:
+    if retrieval.FUSION_K < TOP_K:
         parser.error('融合候选数不能小于评测 Top-10')
     text = DATASET.read_text()
     samples = [json.loads(line) for line in text.splitlines() if line.strip()]
@@ -147,8 +147,8 @@ def main():
     report['configuration'] = dict(dataset_sha256=hashlib.sha256(text.encode()).hexdigest(),
         per_category=dict(Counter(s['category'] for s in selected)), top_k=TOP_K,
         embed_model=settings.embed_model, rerank_model=settings.rerank_model,
-        recall_k=settings.retrieval_recall_k, fusion_k=settings.retrieval_fusion_k,
-        rrf_k=settings.retrieval_rrf_k, rerank_min_score=settings.retrieval_rerank_min_score)
+        recall_k=retrieval.RECALL_K, fusion_k=retrieval.FUSION_K,
+        rrf_k=retrieval.RRF_K, rerank_min_score=retrieval.RERANK_MIN_SCORE)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     args.output.with_suffix('.md').write_text(markdown(report))

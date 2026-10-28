@@ -7,6 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from app.config import settings
+from app.tools.builtin import knowledge
 from app.core import embeddings, query_rewrite
 from scripts.evaluate_rag import mean, measure
 from app.knowledge_base import retrieval
@@ -23,7 +24,7 @@ async def retrieve(question: str, *, bm25_text=None) -> dict:
     candidates = await retrieval._recall_candidates(question, **kwargs)
     hits = await retrieval._rerank_candidates(question, candidates, 10)
     return dict(hits=hits, elapsed_ms=round((perf_counter()-started)*1000, 1),
-                accepted=bool(hits) and hits[0]['score'] >= settings.retrieval_rerank_min_score)
+                accepted=bool(hits) and hits[0]['score'] >= retrieval.RERANK_MIN_SCORE)
 
 
 async def evaluate_one(sample: dict) -> dict:
@@ -89,10 +90,10 @@ async def run(samples, output: Path):
     report = dict(requested=len(samples), complete=not errors, errors=errors,
         fallback_count=sum(r['rewrite']['used_fallback'] for r in rows), summary=summarize(rows), results=rows,
         configuration=dict(model=settings.chat_model, prompt_hash=hashlib.sha256(query_rewrite.PROMPT.encode()).hexdigest(),
-            timeout_seconds=10, top_k=10, threshold=settings.retrieval_rerank_min_score,
-            recall_k=settings.retrieval_recall_k, fusion_k=settings.retrieval_fusion_k, rrf_k=settings.retrieval_rrf_k,
+            timeout_seconds=10, top_k=10, threshold=retrieval.RERANK_MIN_SCORE,
+            recall_k=retrieval.RECALL_K, fusion_k=retrieval.FUSION_K, rrf_k=retrieval.RRF_K,
             embed_model=settings.embed_model, rerank_model=settings.rerank_model,
-            faq_rewrite_enabled=settings.query_rewrite_enabled, dataset_hash=hashlib.sha256(DATASET.read_bytes()).hexdigest()))
+            faq_rewrite_enabled=knowledge.QUERY_REWRITE_ENABLED, dataset_hash=hashlib.sha256(DATASET.read_bytes()).hexdigest()))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
     output.with_suffix('.md').write_text(markdown(report))

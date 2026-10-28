@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+import logging
 from typing import Literal, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -8,8 +9,11 @@ from app.core.agent import stream_agent_reply
 from app.core.citations import Citation
 from app.core.memory import trim_history
 from app.core.prompts import CUSTOMER_SERVICE_PROMPT
-from app.db import conversation_repository
+from app.db import conversation_repository, low_confidence_repository
 from app.db.models import Message
+
+
+logger = logging.getLogger(__name__)
 
 
 class ChatEvent(TypedDict, total=False):
@@ -71,6 +75,23 @@ async def stream_chat(
                 tool_message.content,
                 tool_call_id=tool_message.tool_call_id,
             )
+            if tool_message.name == "query_faq" and tool_message.status == "success":
+                diagnostic = (tool_message.artifact or {}).get("low_confidence")
+                if diagnostic:
+                    try:
+                        # 原话取自本次用户输入，不使用模型填写的 FAQ keyword。
+                        await low_confidence_repository.add_question(
+                            conversation_id=conversation.id, raw_question=message,
+                            reason=diagnostic["reason"], top_score=diagnostic["top_score"],
+                            threshold=diagnostic["threshold"],
+                            retrieved_chunks=diagnostic["retrieved_chunks"],
+                        )
+                    except Exception as exc:
+                        # 记录失败不影响回复；日志不包含用户原话、证据或 SQL 参数。
+                        logger.warning(
+                            "低置信度问题写入失败 conversation_id=%s tool_call_id=%s error_type=%s",
+                            conversation.id, tool_message.tool_call_id, type(exc).__name__,
+                        )
             continue
         if event["event"] == "delta":
             answer_parts.append(event["text"])

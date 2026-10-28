@@ -301,7 +301,8 @@ def test_chat_saves_numbered_snapshot_and_streams_matching_sources(monkeypatch, 
 
     hits = [{"id": 12, "source_file": "配送.md", "section_path": "配送 / 运费",
              "questions": "运费怎么算？", "answer": "满99元包邮。"}]
-    monkeypatch.setattr(retrieval, "search_knowledge", AsyncMock(return_value=hits))
+    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=
+        retrieval.RetrievalResult(hits, "matched", .9, .3, hits)))
 
     class FaqChatModel(FakeChatModel):
         async def ainvoke(self, messages):
@@ -338,3 +339,77 @@ def test_chat_saves_numbered_snapshot_and_streams_matching_sources(monkeypatch, 
     rows = fake_repository.messages[1010]
     assert json.loads(rows[-2].content)["hits"][0]["answer"] == "满99元包邮。"
     assert rows[-1].content == "满99元包邮。[1]"
+
+
+@pytest.mark.parametrize('status,write_fails', [
+    ('no_hit', False), ('low_score', False), ('matched', False),
+    ('error', False), ('low_score', True),
+])
+def test_chat_records_only_low_confidence_faq_without_interrupting_reply(
+    monkeypatch, fake_repository, caplog, status, write_fails,
+):
+    from unittest.mock import AsyncMock
+    from app.db import low_confidence_repository
+    from app.knowledge_base import retrieval
+
+    original = '那这个退货的事怎么说？'
+    chunks = [{'id': 87, 'source_file': '售后.md', 'section_path': '退货',
+               'questions': '退货条件', 'answer': '证据原文', 'score': .21}]
+    score = None if status == 'no_hit' else .21
+    result = retrieval.RetrievalResult(
+        chunks if status == 'matched' else [], status, score, .3,
+        [] if status == 'no_hit' else chunks,
+    )
+    monkeypatch.setattr(retrieval, 'search_knowledge_result', AsyncMock(
+        return_value=result, side_effect=ConnectionError('private endpoint') if status == 'error' else None))
+    saved = []
+
+    async def save(**values):
+        # 原有工具消息应先保存，再尝试问题入池。
+        assert fake_repository.messages[9001][-1].role == 'tool'
+        if write_fails:
+            raise RuntimeError('private SQL with raw question')
+        saved.append(values)
+
+    writer = AsyncMock(side_effect=save)
+    monkeypatch.setattr(low_confidence_repository, 'add_question', writer)
+
+    class FaqModel(FakeChatModel):
+        async def ainvoke(self, messages):
+            return AIMessage(content='', tool_calls=[
+                {'name': 'query_faq', 'args': {'keyword': keyword}, 'id': f'faq-{i}', 'type': 'tool_call'}
+                for i, keyword in enumerate(['BR100 退货条件', 'BR100 退货运费'])
+            ])
+
+        async def astream(self, messages):
+            yield AIMessageChunk(content='最终回复')
+
+    app.dependency_overrides[get_chat_model] = FaqModel
+    try:
+        response = TestClient(app).post('/api/chat', json={'user_id': 'test', 'message': original})
+    finally:
+        app.dependency_overrides.clear()
+    events = read_events(response.text)
+    assert response.status_code == 200
+    assert events[-2:] == [{'event': 'delta', 'text': '最终回复'}, {'event': 'done'}]
+    assert fake_repository.messages[9001][-1].content == '最终回复'
+    assert all('artifact' not in e and 'low_confidence' not in e for e in events)
+    if status in ('no_hit', 'low_score'):
+        assert writer.await_count == 2
+        if write_fails:
+            assert not saved
+            assert 'RuntimeError' in caplog.text
+            assert 'private SQL' not in caplog.text
+            assert original not in caplog.text
+        else:
+            assert saved == [dict(
+                conversation_id=9001, raw_question=original,
+                reason='无有效召回证据' if status == 'no_hit' else '最高精排分低于门槛',
+                top_score=score, threshold=.3,
+                retrieved_chunks=[] if status == 'no_hit' else [
+                    {'chunk_id': 87, 'source_file': '售后.md', 'section_path': '退货',
+                     'question': '退货条件', 'answer': '证据原文', 'score': .21},
+                ],
+            )] * 2
+    else:
+        writer.assert_not_awaited()

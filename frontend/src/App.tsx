@@ -10,6 +10,7 @@ import {
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
 import { CitationDialog } from './components/CitationDialog'
+import { AnswerFeedback } from './components/AnswerFeedback'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
 import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
@@ -77,6 +78,15 @@ function App() {
     setInput('')
   }
 
+  function handleFeedback(messageId: string, feedback: 'up' | 'down') {
+    // 一条完成的回答只接受一次反馈，刷新后不保留。
+    setMessages((current) => current.map((message) =>
+      message.id === messageId && message.role === 'assistant' && message.isComplete && !message.isError && !message.feedback
+        ? { ...message, feedback }
+        : message,
+    ))
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const message = input.trim()
@@ -102,9 +112,6 @@ function App() {
           if (event.event === 'conversation') {
             conversationId.current = event.conversation_id
             saveConversationId(localStorage, event.conversation_id)
-            return
-          }
-          if (event.event === 'done') {
             return
           }
           setMessages((current) =>
@@ -166,6 +173,9 @@ function App() {
                     ? <MessageContent content={message.content} citations={message.citations} onCitation={setSelectedCitation} />
                     : <p className="user-text">{message.content}</p>
                 ) : <p className="thinking">正在输入…</p>}
+                {message.role === 'assistant' && message.isComplete && !message.isError && message.content.trim() &&
+                  <AnswerFeedback value={message.feedback} onSelect={(value) => handleFeedback(message.id, value)} />}
+
               </div>
             </article>
           ))}

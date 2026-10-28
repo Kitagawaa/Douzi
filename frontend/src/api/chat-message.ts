@@ -5,6 +5,7 @@ export function applyChatEvent(message: ChatMessage, event: ChatStreamEvent): Ch
     return { ...message, tools: [...(message.tools ?? []), { name: event.name, label: event.label }] }
   }
   if (event.event === 'citations') return { ...message, citations: event.items }
+  if (event.event === 'done') return { ...message, isComplete: true }
   if (event.event === 'delta') return { ...message, content: message.content + event.text }
   return message
 }

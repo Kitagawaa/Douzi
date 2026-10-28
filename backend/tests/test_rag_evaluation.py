@@ -38,7 +38,7 @@ async def test_evaluation_shares_hybrid_candidates_and_separates_gate(monkeypatc
     rank = AsyncMock(return_value=[{**hits[0], 'score': .1, 'score_type': 'RERANK'}])
     monkeypatch.setattr(evaluation.retrieval, '_recall_candidates', recall)
     monkeypatch.setattr(evaluation.retrieval, '_rerank_candidates', rank)
-    monkeypatch.setattr(evaluation.settings, 'retrieval_rerank_min_score', .5)
+    monkeypatch.setattr(evaluation.retrieval, 'RERANK_MIN_SCORE', .5)
     row = await evaluation.evaluate_one(sample)
     assert recall.await_count == 3
     rank.assert_awaited_once_with('问题', hits, 10)

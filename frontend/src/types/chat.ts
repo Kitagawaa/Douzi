@@ -26,6 +26,8 @@ export interface ChatMessage {
   role: ChatRole
   content: string
   isError?: boolean
+  isComplete?: boolean
+  feedback?: 'up' | 'down'
   tools?: ChatTool[]
   citations?: Citation[]
 }

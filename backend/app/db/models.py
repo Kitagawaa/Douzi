@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Double,
     ForeignKey,
     Identity,
     Index,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Text,
     func,
     false,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -181,3 +183,28 @@ class QaExtractionStaging(Base):
     answer: Mapped[str] = mapped_column(Text, comment='LLM 从历史对话中抽取的答案')
     status: Mapped[str] = mapped_column(String(16), server_default="extracted", comment='候选状态：extracted、kept、discarded、approved 或 rejected')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), comment='抽取写入时间')
+
+
+class LowConfidenceQuestion(Base):
+    """检索证据不足的事件记录，供后续排查知识缺口或门槛误拒。"""
+
+    __tablename__ = "low_confidence_questions"
+    __table_args__ = (
+        Index("idx_low_confidence_created_at", "created_at"),
+        {"comment": "检索低置信度问题池"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    conversation_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("conversations.id"), comment="来源会话")
+    raw_question: Mapped[str] = mapped_column(Text, comment="用户原话")
+    source: Mapped[str] = mapped_column(
+        String(32), server_default="retrieval_low_conf", comment="入池入口")
+    reason: Mapped[str] = mapped_column(Text, comment="无命中或分数低于门槛的原因")
+    top_score: Mapped[float | None] = mapped_column(Double, comment="最高精排分，无命中为 NULL")
+    threshold: Mapped[float] = mapped_column(Double, comment="当次实际门槛，由调用方显式记录")
+    # 保存当时的原文与得分；无命中使用空列表，不随知识库更新而变化。
+    retrieved_chunks: Mapped[list] = mapped_column(
+        JSONB(none_as_null=True), server_default=text("'[]'::jsonb"), comment="当次召回证据快照")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), comment="入池时间")

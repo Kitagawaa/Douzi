@@ -1,7 +1,6 @@
 """Milvus Standalone 的基础操作，不负责 Embedding 或 PostgreSQL 状态更新。
 
-这里使用同步 SDK。异步业务接入时，应在线程中完成连接、操作与关闭，
-避免直接阻塞事件循环，也不要跨线程共享客户端。
+在线检索使用异步客户端；同步接口用于建库、入库及管理脚本。
 """
 
 import json
@@ -9,7 +8,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from pymilvus import AnnSearchRequest, RRFRanker, DataType, Function, FunctionType, MilvusClient
+from pymilvus import AnnSearchRequest, AsyncMilvusClient, RRFRanker, DataType, Function, FunctionType, MilvusClient
 
 from app.config import settings
 
@@ -35,6 +34,11 @@ TEXT_FIELDS = {
 def get_client(uri: str | None = None) -> MilvusClient:
     """创建连接；调用方使用完毕后调用 client.close() 释放资源。"""
     return MilvusClient(uri=uri or settings.milvus_uri, timeout=TIMEOUT)
+
+
+def get_async_client(uri: str | None = None) -> AsyncMilvusClient:
+    """在当前事件循环创建检索客户端，调用方负责 await client.close()。"""
+    return AsyncMilvusClient(uri=uri or settings.milvus_uri, timeout=TIMEOUT)
 
 
 def ensure_collection(client: MilvusClient, collection: str = COLLECTION) -> None:
@@ -257,6 +261,49 @@ def search_single(client: MilvusClient, query: list[float] | str, top_k: int,
     if field == "vector":
         _validate_vector(query)
     results = client.search(
+        collection, data=[query], anns_field=field, limit=top_k,
+        search_params={"metric_type": "COSINE" if field == "vector" else "BM25"},
+        consistency_level="Strong", timeout=TIMEOUT,
+    )
+    return [{"id": h["id"], "score": float(h["distance"])} for h in results[0]]
+
+
+async def search_hybrid_async(
+    client: AsyncMilvusClient, vector: list[float], question: str, top_k: int, *,
+    recall_k: int = 50, rrf_k: int = 60, collection: str = COLLECTION,
+) -> list[dict[str, Any]]:
+    """异步两路召回与 RRF 融合，参数及返回格式与同步接口一致。"""
+    _validate_vector(vector)
+    if type(top_k) is not int or not 1 <= top_k <= 16384:
+        raise ValueError("top_k 必须为 1 到 16384 的整数。")
+    # 同步接口同样保留此检查，避免 Milvus 3.0 对全空集合混合检索报错。
+    rows = await client.query(collection, filter="", output_fields=["count(*)"],
+                              consistency_level="Strong", timeout=TIMEOUT)
+    if int(rows[0]["count(*)"]) == 0:
+        return []
+    requests = [
+        AnnSearchRequest([vector], "vector", {"metric_type": "COSINE"}, limit=recall_k),
+        AnnSearchRequest([question], "sparse", {"metric_type": "BM25"}, limit=recall_k),
+    ]
+    results = await client.hybrid_search(
+        collection, reqs=requests, ranker=RRFRanker(k=rrf_k), limit=top_k,
+        consistency_level="Strong", timeout=TIMEOUT,
+    )
+    return [{"id": h["id"], "score": float(h["distance"])} for h in results[0]]
+
+
+async def search_single_async(
+    client: AsyncMilvusClient, query: list[float] | str, top_k: int, *,
+    field: str, collection: str = COLLECTION,
+) -> list[dict[str, Any]]:
+    """异步单路召回，供四策略评测使用。"""
+    if field not in ("vector", "sparse"):
+        raise ValueError("单路检索字段必须为 vector 或 sparse。")
+    if type(top_k) is not int or not 1 <= top_k <= 16384:
+        raise ValueError("top_k 必须为 1 到 16384 的整数。")
+    if field == "vector":
+        _validate_vector(query)
+    results = await client.search(
         collection, data=[query], anns_field=field, limit=top_k,
         search_params={"metric_type": "COSINE" if field == "vector" else "BM25"},
         consistency_level="Strong", timeout=TIMEOUT,
