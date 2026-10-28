@@ -83,3 +83,72 @@ async def test_evidence_order_places_best_at_ends(monkeypatch):
         {"questions": str(i), "answer": "正文"} for i in range(1, 6)]))
     result = await query_faq.ainvoke({"keyword": "问题"})
     assert [r["question"] for r in result["hits"]] == ["1", "3", "5", "4", "2"]
+
+
+@pytest.mark.anyio
+async def test_disabled_rewrite_keeps_original_query(monkeypatch):
+    from app.config import settings
+    from app.core import query_rewrite
+    from app.tools.builtin.knowledge import query_faq
+    monkeypatch.setattr(settings, 'query_rewrite_enabled', False)
+    rewrite = AsyncMock()
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
+    monkeypatch.setattr(retrieval, 'search_knowledge', search)
+    await query_faq.ainvoke({'keyword': ' 邮费咋算？ '})
+    rewrite.assert_not_awaited()
+    search.assert_awaited_once_with('邮费咋算？')
+
+
+@pytest.mark.anyio
+async def test_enabled_rewrite_passes_standard_and_expansion_once(monkeypatch):
+    from app.config import settings
+    from app.core import query_rewrite
+    from app.tools.builtin.knowledge import query_faq
+    monkeypatch.setattr(settings, 'query_rewrite_enabled', True)
+    rewrite = AsyncMock(return_value=query_rewrite.QueryRewriteResult(
+        standard='运费如何计算？', expanded=['邮费', '配送费']))
+    search = AsyncMock(return_value=[{'questions': str(i), 'answer': '正文'} for i in range(1, 6)])
+    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
+    monkeypatch.setattr(retrieval, 'search_knowledge', search)
+    result = await query_faq.ainvoke({'keyword': ' 邮费咋算？ '})
+    rewrite.assert_awaited_once_with('邮费咋算？')
+    search.assert_awaited_once_with('运费如何计算？', bm25_text='运费如何计算？ 邮费 配送费')
+    assert [h['question'] for h in result['hits']] == ['1', '3', '5', '4', '2']
+    assert all(set(h) == {'question', 'answer'} for h in result['hits'])
+
+
+@pytest.mark.anyio
+async def test_rewrite_timeout_still_searches_original_question(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.config import settings
+    from app.core import query_rewrite
+    from app.tools.builtin.knowledge import query_faq
+    monkeypatch.setattr(settings, 'query_rewrite_enabled', True)
+    factory = Mock()
+    factory.return_value.with_structured_output.return_value = SimpleNamespace(
+        ainvoke=AsyncMock(side_effect=TimeoutError()))
+    monkeypatch.setattr(query_rewrite, 'ChatOpenAI', factory)
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(retrieval, 'search_knowledge', search)
+    result = await query_faq.ainvoke({'keyword': '邮费咋算？'})
+    search.assert_awaited_once_with('邮费咋算？', bm25_text='邮费咋算？')
+    assert result['hits'] == []
+    factory.return_value.with_structured_output.return_value.ainvoke.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_enabled_rewrite_does_not_hide_search_failure(monkeypatch):
+    from app.config import settings
+    from app.core import query_rewrite
+    monkeypatch.setattr(settings, 'query_rewrite_enabled', True)
+    rewrite = AsyncMock(return_value=query_rewrite.QueryRewriteResult(standard='运费多少？', expanded=[]))
+    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
+    monkeypatch.setattr(retrieval, 'search_knowledge', AsyncMock(side_effect=ConnectionError('private endpoint')))
+    run, = await execute_tool_calls([
+        {'name': 'query_faq', 'args': {'keyword': '邮费咋算？'}, 'id': 'faq', 'type': 'tool_call'},
+    ])
+    assert not run.ok
+    assert json.loads(run.tool_message.content)['error']['code'] == 'connection_error'
+    rewrite.assert_awaited_once()

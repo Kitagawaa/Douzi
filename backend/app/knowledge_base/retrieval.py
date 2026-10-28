@@ -10,19 +10,20 @@ from app.knowledge_base import milvus_client
 
 
 def _search_hits(vector: list[float] | None, question: str, top_k: int,
-                 strategy: str = "hybrid") -> list[dict]:
+                 strategy: str = "hybrid", *, bm25_text: str | None = None) -> list[dict]:
     """在线程内执行召回，并保证异常时也关闭同步客户端。"""
+    bm25_query = question if bm25_text is None else bm25_text
     client = milvus_client.get_client()
     try:
         if not client.has_collection(milvus_client.COLLECTION, timeout=milvus_client.TIMEOUT):
             return []
         if strategy in ("vector", "bm25"):
             return milvus_client.search_single(
-                client, question if strategy == "bm25" else vector, top_k,
+                client, bm25_query if strategy == "bm25" else vector, top_k,
                 field="sparse" if strategy == "bm25" else "vector",
             )
         return milvus_client.search_hybrid(
-            client, vector, question, top_k,
+            client, vector, bm25_query, top_k,
             recall_k=settings.retrieval_recall_k, rrf_k=settings.retrieval_rrf_k,
         )
     finally:
@@ -30,11 +31,18 @@ def _search_hits(vector: list[float] | None, question: str, top_k: int,
 
 
 async def _recall_candidates(question: str, top_k: int | None = None,
-                             strategy: str = "hybrid") -> list[dict]:
+                             strategy: str = "hybrid", *, bm25_text: str | None = None) -> list[dict]:
     """按召回排名回查 PostgreSQL，排除失效知识。"""
+    if bm25_text is not None:
+        bm25_text = bm25_text.strip()
+        if strategy != "vector" and not bm25_text:
+            raise ValueError("bm25_text 不能为空白。")
     vector = await embeddings.embed_query(question) if strategy != "bm25" else None
     limit = settings.retrieval_fusion_k if top_k is None else top_k
-    hits = await asyncio.to_thread(_search_hits, vector, question, limit, strategy)
+    # 扩展文本只给关键词路，question 仍用于向量化和后续精排。
+    hits = await asyncio.to_thread(
+        _search_hits, vector, question, limit, strategy, bm25_text=bm25_text,
+    )
     if not hits:
         return []
     saved = await knowledge_repository.get_vectorized_chunks_by_ids([hit["id"] for hit in hits])
@@ -53,6 +61,7 @@ async def _recall_candidates(question: str, top_k: int | None = None,
 async def search_knowledge(
     question: str, top_k: int | None = None, *,
     strategy: Literal["vector", "bm25", "hybrid", "hybrid_rerank"] = "hybrid_rerank",
+    bm25_text: str | None = None,
 ) -> list[dict]:
     """默认执行完整链路；对照模式只召回，top_k 均表示最终返回上限。"""
     if strategy not in ("vector", "bm25", "hybrid", "hybrid_rerank"):
@@ -65,8 +74,8 @@ async def search_knowledge(
         return []
     # 三个对照模式只返回原始排名，不应用精排门槛；默认仍为完整在线链路。
     if strategy != "hybrid_rerank":
-        return await _recall_candidates(question, limit, strategy)
-    candidates = await _recall_candidates(question)
+        return await _recall_candidates(question, limit, strategy, bm25_text=bm25_text)
+    candidates = await _recall_candidates(question, bm25_text=bm25_text)
     if not candidates:
         return []
     ranked = await _rerank_candidates(question, candidates, limit)

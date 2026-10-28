@@ -124,7 +124,7 @@ async def test_comparison_modes_skip_rerank_and_keep_raw_scores(monkeypatch, str
     monkeypatch.setattr(embeddings, 'embed_query', embed)
     monkeypatch.setattr(reranker, 'rerank', rank)
     calls = []
-    def recall(*args):
+    def recall(*args, **kwargs):
         calls.append(args)
         return [{'id': 2, 'score': .01}, {'id': 99, 'score': .001}]
     monkeypatch.setattr(retrieval, '_search_hits', recall)
@@ -149,3 +149,54 @@ async def test_unknown_strategy_is_rejected():
 def test_default_rerank_threshold_is_point_three():
     from app.config import Settings
     assert Settings.model_fields['retrieval_rerank_min_score'].default == .3
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('strategy', ['vector', 'bm25', 'hybrid', 'hybrid_rerank'])
+async def test_expanded_text_is_only_used_for_sparse_search(monkeypatch, strategy):
+    from unittest.mock import Mock
+    from app.core import reranker
+    vector = [.1] * 1024
+    embed = AsyncMock(return_value=vector)
+    rank = AsyncMock(return_value=[{'index': 0, 'relevance_score': .9}])
+    client = Mock()
+    client.has_collection.return_value = True
+    hits = [{'id': 1, 'score': .02}]
+    single = Mock(return_value=hits)
+    hybrid = Mock(return_value=hits)
+    monkeypatch.setattr(embeddings, 'embed_query', embed)
+    monkeypatch.setattr(reranker, 'rerank', rank)
+    monkeypatch.setattr(retrieval.milvus_client, 'get_client', lambda: client)
+    monkeypatch.setattr(retrieval.milvus_client, 'search_single', single)
+    monkeypatch.setattr(retrieval.milvus_client, 'search_hybrid', hybrid)
+    monkeypatch.setattr(knowledge_repository, 'get_vectorized_chunks_by_ids', AsyncMock(return_value={
+        1: SimpleNamespace(source_file='a', category='', section_path='运费', questions='运费', answer='满99包邮')}))
+    result = await retrieval.search_knowledge(' 运费如何计算？ ', top_k=1, strategy=strategy,
+                                            bm25_text=' 运费如何计算？ 邮费 配送费 ')
+    assert result[0]['id'] == 1
+    if strategy == 'bm25':
+        embed.assert_not_awaited()
+        assert single.call_args.args[1] == '运费如何计算？ 邮费 配送费'
+        assert single.call_args.kwargs['field'] == 'sparse'
+    else:
+        embed.assert_awaited_once_with('运费如何计算？')
+        if strategy == 'vector':
+            assert single.call_args.args[1] == vector
+            assert single.call_args.kwargs['field'] == 'vector'
+        else:
+            assert hybrid.call_args.args[1:3] == (vector, '运费如何计算？ 邮费 配送费')
+    if strategy == 'hybrid_rerank':
+        rank.assert_awaited_once_with('运费如何计算？', ['\n运费\n满99包邮'], top_n=1)
+        assert hybrid.call_args.args[3] == retrieval.settings.retrieval_fusion_k
+    else:
+        rank.assert_not_awaited()
+    client.close.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_blank_bm25_text_is_rejected_before_embedding(monkeypatch):
+    embed = AsyncMock()
+    monkeypatch.setattr(embeddings, 'embed_query', embed)
+    with pytest.raises(ValueError, match='bm25_text'):
+        await retrieval.search_knowledge('运费多少？', bm25_text=' \n ')
+    embed.assert_not_awaited()

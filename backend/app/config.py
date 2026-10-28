@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     retrieval_rerank_top_k: int = Field(default=10, ge=1, le=16384)
     # 最高精排分的整批证据门槛；依据项目标注样例校准。
     retrieval_rerank_min_score: float = Field(default=0.3, ge=0, le=1)
+    # FAQ 改写默认关闭；启用后超时或异常回退原话。
+    query_rewrite_enabled: bool = False
     # 本地运行后端时，通过宿主机端口连接 Milvus。
     milvus_uri: str = "http://localhost:19530"
     database_url: str = "postgresql+asyncpg://douzi:douzi@localhost:5432/douzi"

@@ -5,6 +5,8 @@ from typing import Annotated
 from langchain.tools import tool
 from pydantic import Field, StringConstraints
 
+from app.config import settings
+from app.core import query_rewrite
 from app.knowledge_base import retrieval
 
 
@@ -19,7 +21,13 @@ async def query_faq(
     """查询知识库中的型号参数、商品规格、通用政策、规则、操作流程和使用说明，不需要订单号。
     命中返回问答原文；未命中时不能编造政策。不是具体订单或物流查询。
     """
-    references = await retrieval.search_knowledge(keyword)
+    if settings.query_rewrite_enabled:
+        rewritten = await query_rewrite.rewrite(keyword)
+        # 标准问题用于向量与精排，扩展词只追加给 BM25。
+        bm25_text = " ".join([rewritten.standard, *rewritten.expanded])
+        references = await retrieval.search_knowledge(rewritten.standard, bm25_text=bm25_text)
+    else:
+        references = await retrieval.search_knowledge(keyword)
     if not references:
         return {"hits": [], "message": "没有找到相关知识"}
     # 最相关的两条分别放首尾，其余向中间排列；检索层仍保持分数降序。
