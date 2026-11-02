@@ -14,11 +14,16 @@ export interface Citation {
   answer: string
 }
 
+export interface ChatAction {
+  type: 'transfer_human' | 'create_ticket'
+}
+
 export type ChatStreamEvent =
   | { event: 'conversation'; conversation_id: number }
   | ({ event: 'tool' } & ChatTool)
   | { event: 'citations'; items: Citation[] }
   | { event: 'delta'; text: string }
+  | { event: 'actions'; items: ChatAction[] }
   | { event: 'done' }
 
 export interface ChatMessage {
@@ -30,6 +35,8 @@ export interface ChatMessage {
   feedback?: 'up' | 'down'
   tools?: ChatTool[]
   citations?: Citation[]
+  actions?: ChatAction[]
+  completedActions?: ChatAction['type'][]
 }
 
 export interface ChatRequest {

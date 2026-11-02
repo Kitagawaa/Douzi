@@ -16,7 +16,7 @@ import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
-import type { ChatMessage, Citation } from './types/chat'
+import type { ChatAction, ChatMessage, Citation } from './types/chat'
 
 
 function ServiceIcon() {
@@ -85,6 +85,26 @@ function App() {
         ? { ...message, feedback }
         : message,
     ))
+  }
+
+  function handleAction(messageId: string, actionType: ChatAction['type']) {
+    // 两个操作仅在页面内模拟，各自记录已点击状态，不请求后端。
+    const texts = actionType === 'transfer_human'
+      ? ['已转接人工客服', '您好，我是客服小猫，请问有什么可以帮您的？']
+      : ['工单已创建（模拟）']
+    const replies: ChatMessage[] = texts.map((content) => ({
+      id: crypto.randomUUID(), role: 'assistant', content,
+    }))
+    setMessages((current) => {
+      const target = current.find((message) => message.id === messageId)
+      if (!target?.isComplete || target.isError || target.completedActions?.includes(actionType)) return current
+      return [
+        ...current.map((message) => message.id === messageId
+          ? { ...message, completedActions: [...(message.completedActions ?? []), actionType] }
+          : message),
+        ...replies,
+      ]
+    })
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -173,6 +193,19 @@ function App() {
                     ? <MessageContent content={message.content} citations={message.citations} onCitation={setSelectedCitation} />
                     : <p className="user-text">{message.content}</p>
                 ) : <p className="thinking">正在输入…</p>}
+                {message.role === 'assistant' && message.isComplete && !message.isError && !!message.actions?.length &&
+                  <div className="chat-actions">
+                    {message.actions.map((action) => (
+                      <button
+                        key={action.type}
+                        type="button"
+                        disabled={message.completedActions?.includes(action.type)}
+                        onClick={() => handleAction(message.id, action.type)}
+                      >
+                        {action.type === 'transfer_human' ? '转人工' : '建工单'}
+                      </button>
+                    ))}
+                  </div>}
                 {message.role === 'assistant' && message.isComplete && !message.isError && message.content.trim() &&
                   <AnswerFeedback value={message.feedback} onSelect={(value) => handleFeedback(message.id, value)} />}
 

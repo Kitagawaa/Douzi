@@ -183,7 +183,7 @@ async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch) ->
     tool_calls = [
         call("query_order", {"order_id": "1001"}) | {"id": "a"},
         call("query_product", {"product_name": "猫爬架"}) | {"id": "b"},
-        call("query_logistics", {"order_id": "1001"}) | {"id": "c"},
+        call("query_logistics", {"tracking_no": "SF635299210266"}) | {"id": "c"},
     ]
     started: list[str] = []
     all_started = asyncio.Event()

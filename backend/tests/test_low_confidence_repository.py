@@ -66,3 +66,36 @@ async def test_add_question_rolls_back_failure_and_propagates_error(isolated_dat
     await add_question(conversation_id=1, **values)
     async with isolated_database.connect() as connection:
         assert await connection.scalar(text('SELECT count(*) FROM low_confidence_questions')) == 1
+
+
+@pytest.mark.anyio
+async def test_graph_fallback_commits_original_question_to_existing_pool(isolated_database):
+    from app.graph.nodes.fallback_reply import fallback_reply
+    from app.graph.state import initial_turn_state
+    from app.knowledge_base.retrieval import RetrievalResult
+
+    state = initial_turn_state(user_id="user-1", conversation_id=1, message="  原始问法  ")
+    state.update(
+        resolved_query="改写后问题", evidence_sufficient=False,
+        retrieval_result=RetrievalResult([], "low_score", .21, .3, [{
+            "id": 87, "source_file": "售后.md", "section_path": "退货",
+            "questions": "退货规则", "answer": "证据原文", "score": .21,
+        }]),
+    )
+
+    update = await fallback_reply(state)
+
+    # 新连接能读到记录，证明节点复用的仓库已真实提交。
+    async with isolated_database.connect() as connection:
+        rows = (await connection.execute(text("SELECT * FROM low_confidence_questions"))).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["raw_question"] == "  原始问法  "
+    assert rows[0]["conversation_id"] == 1
+    assert rows[0]["reason"] == "最高精排分低于门槛"
+    assert rows[0]["top_score"] == .21
+    assert rows[0]["threshold"] == .3
+    assert rows[0]["retrieved_chunks"] == [{
+        "chunk_id": 87, "source_file": "售后.md", "section_path": "退货",
+        "question": "退货规则", "answer": "证据原文", "score": .21,
+    }]
+    assert update["messages"][0].content == update["answer"]

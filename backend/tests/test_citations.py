@@ -1,5 +1,6 @@
 import asyncio
 import json
+from copy import deepcopy
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -93,3 +94,37 @@ def test_concurrent_turns_do_not_share_citation_numbers():
     assert [sources for _, sources in results] == [
         [{"n": 1, **hit(10)}], [{"n": 1, **hit(20)}], [{"n": 1, **hit(30)}],
     ]
+
+
+def test_number_knowledge_hits_reuses_first_snapshot_and_extends_existing_numbers():
+    from app.core.citations import number_knowledge_hits
+
+    existing = [{"n": 1, **hit(7, "首次快照")}]
+    hits = [hit(7, "另一快照"), hit(9), hit(9)]
+    before = deepcopy((existing, hits))
+
+    numbered, citations = number_knowledge_hits(hits, existing=existing)
+
+    assert numbered == [
+        {"n": 1, **hit(7, "首次快照")}, {"n": 2, **hit(9)}, {"n": 2, **hit(9)},
+    ]
+    assert citations == [{"n": 1, **hit(7, "首次快照")}, {"n": 2, **hit(9)}]
+    assert (existing, hits) == before
+
+
+def test_multiple_tool_rounds_continue_pre_retrieval_citation_numbers():
+    from app.core.citations import prepare_citations
+
+    existing = [{"n": 1, **hit(7, "预检索快照")}]
+    first, citations = prepare_citations([
+        run("query_faq", json.dumps({"hits": [hit(7), hit(9)]})),
+    ], existing=existing)
+    second, citations = prepare_citations([
+        run("query_faq", json.dumps({"hits": [hit(9), hit(11)]})),
+    ], existing=citations)
+
+    assert citations == [{"n": 1, **hit(7, "预检索快照")}, {"n": 2, **hit(9)}, {"n": 3, **hit(11)}]
+    assert json.loads(first[0].tool_message.content)["hits"] == citations[:2]
+    assert json.loads(second[0].tool_message.content)["hits"] == citations[1:]
+    assert prepare_citations([], existing=citations) == ([], citations)
+    assert existing == [{"n": 1, **hit(7, "预检索快照")}]

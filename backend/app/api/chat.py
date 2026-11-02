@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -23,14 +24,15 @@ async def chat(
     """通过 SSE 返回客服聊天事件。"""
     async def event_stream() -> AsyncIterator[str]:
         try:
-            async for event in stream_chat(
+            async with aclosing(stream_chat(
                 user_id=req.user_id,
                 conversation_id=req.conversation_id,
                 message=req.message,
                 model=model,
-            ):
-                data = json.dumps(event, ensure_ascii=False)
-                yield f"data: {data}\n\n"
+            )) as events:
+                async for event in events:
+                    data = json.dumps(event, ensure_ascii=False)
+                    yield f"data: {data}\n\n"
         except Exception:
             logger.exception("聊天处理失败")
             data = json.dumps(

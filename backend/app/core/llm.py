@@ -9,4 +9,5 @@ def get_chat_model() -> ChatOpenAI:
         api_key=settings.chat_api_key,
         base_url=settings.chat_base_url,
         model=settings.chat_model,
+        stream_usage=True,
     )

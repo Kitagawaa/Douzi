@@ -6,13 +6,13 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.config import settings
 from app.tools.builtin import knowledge
 from app.core.llm import get_chat_model
 from app.core.memory import trim_history
-from app.core.prompts import CUSTOMER_SERVICE_PROMPT, CUSTOMER_SERVICE_SYSTEM_PROMPT
+from app.graph.nodes.agent_llm import AGENT_SYSTEM_PROMPT
 from app.tools.registry import get_all_tools
 
 CASES = [
@@ -42,7 +42,7 @@ async def run(rounds: int, output: Path) -> dict:
     model = get_chat_model().bind_tools(tools)
     report = dict(model=settings.chat_model, base_url=settings.chat_base_url,
                   query_rewrite_enabled=knowledge.QUERY_REWRITE_ENABLED,
-                  prompt_hash=hashlib.sha256(CUSTOMER_SERVICE_SYSTEM_PROMPT.encode()).hexdigest(),
+                  prompt_hash=hashlib.sha256(AGENT_SYSTEM_PROMPT.encode()).hexdigest(),
                   tool_schemas=[t.tool_call_schema.model_json_schema() for t in tools],
                   timeout_seconds=30, rounds=rounds, requested=len(CASES)*2*rounds,
                   scope='首次工具选择；合成历史；不执行工具、检索、最终回答或数据库写入',
@@ -62,7 +62,7 @@ async def run(rounds: int, output: Path) -> dict:
                 started = perf_counter()
                 try:
                     response = await asyncio.wait_for(
-                        model.ainvoke(CUSTOMER_SERVICE_PROMPT.format_messages(history=messages)), timeout=30,
+                        model.ainvoke([SystemMessage(AGENT_SYSTEM_PROMPT), *messages]), timeout=30,
                     )
                     row.update(success=True, tool_calls=response.tool_calls,
                                invalid_tool_calls=response.invalid_tool_calls, content=response.content,

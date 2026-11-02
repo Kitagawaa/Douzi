@@ -44,3 +44,16 @@ test('marks a reply complete only when done arrives and preserves its sources', 
   assert.equal(message.content, '回答[1]')
   assert.deepEqual(message.citations, [source])
 })
+
+test('keeps action choices on their own completed reply without changing text', () => {
+  const items = [{ type: 'transfer_human' }, { type: 'create_ticket' }]
+  const first = { id: 'first', role: 'assistant', content: '请选择' }
+  let result = applyChatEvent(first, { event: 'actions', items })
+  result = applyChatEvent(result, { event: 'done' })
+  assert.deepEqual(result.actions, items)
+  assert.equal(result.isComplete, true)
+  assert.equal(result.content, '请选择')
+  assert.equal(first.actions, undefined)
+  assert.equal(applyChatEvent({ id: 'next', role: 'assistant', content: '' },
+    { event: 'delta', text: '普通回复' }).actions, undefined)
+})

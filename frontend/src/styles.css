@@ -532,3 +532,11 @@ button, textarea { font: inherit; }
 .feedback-button:disabled { opacity: .3; cursor: default; }
 .feedback-button--selected:disabled { opacity: 1; border-color: #d0d5ff; background: var(--accent-soft); }
 .feedback-status { margin-left: 5px; color: var(--muted); font-size: 12px; }
+
+
+/* 回复下方的两个独立模拟操作。 */
+.chat-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chat-actions button { padding: 6px 12px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 8px; cursor: pointer; }
+.chat-actions button:hover:not(:disabled) { background: var(--accent-border); }
+.chat-actions button:disabled { opacity: .5; cursor: default; }
+.chat-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

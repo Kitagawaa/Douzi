@@ -1,0 +1,50 @@
+"""按意图选择业务路径，再按知识证据判断选择 Agent 或兜底出口。
+
+只读取已校验的意图；尚未分类或内部标签无效时抛错。
+"""
+
+from typing import Literal
+
+from langchain_core.messages import AIMessage
+
+from app.graph.state import ConversationState, Intent, Route
+
+
+INTENT_TO_ROUTE: dict[Intent, Route] = {
+    "商品咨询": "knowledge",
+    "退款退货": "knowledge",
+    "订单": "business",
+    "物流": "business",
+    "售后": "business",
+    "投诉": "complaint",
+    "人工": "complaint",  # 意图区分记录，暂时共用相同的按钮回复。
+    "闲聊": "chitchat",
+}
+
+
+def route_by_intent(state: ConversationState) -> Route:
+    """查表选择出口，不修改状态或执行工具。"""
+    intent = state.get("intent")
+    if intent is None or intent not in INTENT_TO_ROUTE:
+        raise ValueError("意图分类状态无效。")
+    return INTENT_TO_ROUTE[intent]
+
+
+def route_by_confidence(state: ConversationState) -> Literal["agent", "fallback"]:
+    """知识证据充足时交给 Agent，不足时选择固定兜底。"""
+    sufficient = state["evidence_sufficient"]
+    if sufficient is True:
+        return "agent"
+    if sufficient is False:
+        return "fallback"
+    raise ValueError("请先执行知识证据判断。")
+
+
+def route_after_agent(state: ConversationState) -> Literal["agent_tools", "stop_reply", "end"]:
+    """优先处理预算停止，否则按本轮模型是否申请工具选择下一步。"""
+    if state["agent_stop_reason"] is not None:
+        return "stop_reply"
+    message = state["messages"][-1]
+    if not isinstance(message, AIMessage):
+        raise ValueError("请先执行 Agent 模型节点。")
+    return "agent_tools" if message.tool_calls else "end"

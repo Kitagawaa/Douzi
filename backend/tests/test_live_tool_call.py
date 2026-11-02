@@ -4,10 +4,10 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.llm import get_chat_model
-from app.core.prompts import CUSTOMER_SERVICE_PROMPT
+from app.graph.nodes.agent_llm import AGENT_SYSTEM_PROMPT
 from app.tools.registry import get_all_tools
 from main import app
 
@@ -23,14 +23,13 @@ pytestmark = [
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("question,name,args", [
-    ("订单 1001 的物流到哪了？", "query_logistics", {"order_id": "1001"}),
+    ("订单 1001 的物流到哪了？", "query_order", {"order_id": "1001"}),
+    ("物流单号 SF635299210266 到哪了？", "query_logistics", {"tracking_no": "SF635299210266"}),
     ("请查订单 1001 的金额和下单时间。", "query_order", {"order_id": "1001"}),
     ("猫爬架的价格、库存和规格是什么？", "query_product", {"product_name": "猫爬架"}),
 ])
 async def test_live_model_selects_query_tool(question, name, args) -> None:
-    messages = CUSTOMER_SERVICE_PROMPT.format_messages(
-        history=[HumanMessage(question)],
-    )
+    messages = [SystemMessage(AGENT_SYSTEM_PROMPT), HumanMessage(question)]
     response = await get_chat_model().bind_tools(
         get_all_tools(), parallel_tool_calls=False,
     ).ainvoke(messages)
@@ -63,11 +62,9 @@ def test_live_chat_returns_tool_and_streamed_logistics_answer() -> None:
         events.append(json.loads(frame.removeprefix("data: ")))
 
     assert events[0]["event"] == "conversation"
-    assert events[1] == {
-        "event": "tool", "name": "query_logistics", "label": "查询物流",
-    }
+    assert [e["name"] for e in events if e["event"] == "tool"] == ["query_order", "query_logistics"]
     assert events[-1] == {"event": "done"}
-    deltas = events[2:-1]
+    deltas = [e for e in events if e["event"] == "delta"]
     assert deltas
     assert all(event["event"] == "delta" for event in deltas)
     answer = "".join(event["text"] for event in deltas)

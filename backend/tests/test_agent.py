@@ -61,7 +61,7 @@ async def test_agent_executes_logistics_tool_and_returns_streamed_answer() -> No
             tool_calls=[
                 {
                     "name": "query_logistics",
-                    "args": {"order_id": "1001"},
+                    "args": {"tracking_no": "SF635299210266"},
                     "id": "call_test_1",
                     "type": "tool_call",
                 }
