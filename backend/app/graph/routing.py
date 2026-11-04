@@ -12,13 +12,14 @@ from app.graph.state import ConversationState, Intent, Route
 
 INTENT_TO_ROUTE: dict[Intent, Route] = {
     "商品咨询": "knowledge",
-    "退款退货": "knowledge",
+    "退款退货": "refund_flow",
     "订单": "business",
     "物流": "business",
-    "售后": "business",
+    "售后": "refund_flow",
     "投诉": "complaint",
     "人工": "complaint",  # 意图区分记录，暂时共用相同的按钮回复。
     "闲聊": "chitchat",
+    "其他": "chitchat",  # 共用固定回复节点，按意图选择不同文案。
 }
 
 
@@ -38,6 +39,11 @@ def route_by_confidence(state: ConversationState) -> Literal["agent", "fallback"
     if sufficient is False:
         return "fallback"
     raise ValueError("请先执行知识证据判断。")
+
+
+def route_after_retrieval(state: ConversationState) -> Literal["confidence_check", "agent_llm"]:
+    """普通问答检查证据，订单售后交给 Agent 解释或追问。"""
+    return "agent_llm" if state["route"] == "refund_flow" else "confidence_check"
 
 
 def route_after_agent(state: ConversationState) -> Literal["agent_tools", "stop_reply", "end"]:

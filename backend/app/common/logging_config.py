@@ -1,4 +1,4 @@
-"""配置项目文件日志，目前只为 Agent 执行摘要提供独立输出。"""
+"""将客服图的节点记录和执行摘要输出到文件及终端。"""
 
 import logging
 from logging.handlers import RotatingFileHandler
@@ -16,18 +16,23 @@ def setup_logging() -> None:
     log_path = LOG_DIR / "agent.log"
     logger = logging.getLogger("agent")
     logger.setLevel(logging.INFO)
-    # 只写自己的文件，不再传给 root logger 导致重复输出。
+    # 使用自己的文件和终端输出，不再传给 root logger 导致重复记录。
     logger.propagate = False
-    if any(
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    if not any(
         isinstance(handler, RotatingFileHandler)
         and handler.baseFilename == str(log_path)
         for handler in logger.handlers
     ):
-        return
+        handler = RotatingFileHandler(
+            log_path, maxBytes=MAX_LOG_BYTES,
+            backupCount=LOG_BACKUP_COUNT, encoding="utf-8",
+        )
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
 
-    handler = RotatingFileHandler(
-        log_path, maxBytes=MAX_LOG_BYTES,
-        backupCount=LOG_BACKUP_COUNT, encoding="utf-8",
-    )
-    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    logger.addHandler(handler)
+    # 文件处理器也是 StreamHandler 的子类，这里只检查普通终端处理器。
+    if not any(type(handler) is logging.StreamHandler for handler in logger.handlers):
+        console = logging.StreamHandler()
+        console.setFormatter(formatter)
+        logger.addHandler(console)

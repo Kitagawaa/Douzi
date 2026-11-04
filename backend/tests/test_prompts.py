@@ -9,14 +9,14 @@ def test_customer_service_prompt_expands_history_messages() -> None:
     history = [
         HumanMessage("你好"),
         AIMessage("您好，请问有什么可以帮助您？"),
-        HumanMessage("我想申请退款"),
+        HumanMessage("我想查询订单"),
     ]
 
     state = initial_turn_state(
         user_id="test-user", conversation_id=None,
         message=history[-1].content, history=history[:-1],
     )
-    state["intent"] = "售后"
+    state["intent"] = "订单"
     messages, _, _ = prepare_agent_context(state)
 
     assert isinstance(messages[0], SystemMessage)

@@ -15,9 +15,11 @@ from typing import Literal, TypedDict
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langchain_core.messages import AIMessage, ToolMessage
+from langgraph.types import Command
 
 from app.core.citations import Citation
 from app.graph.state import ConversationState, SuggestedAction
+from app.graph.routing import route_by_intent
 from app.tools.registry import get_tool_spec
 
 
@@ -28,19 +30,24 @@ class GraphEvent(TypedDict, total=False):
     """聊天事件的字典格式说明，各类事件使用不同字段。
 
     内部事件 assistant_tool_calls、tool_result、answer 携带 message，交给 service 保存数据库。
-    公开事件 tool、citations、delta、actions、done 交给 service 转发，分别展示工具提示、引用、文字、操作选项和完成状态。
+    公开事件交给 service 转发；interrupt 表示选单暂停，order_selected 表示选单已接受。
     total=False 表示无需每条事件都带齐全部字段，例如 delta 只使用 event 和 text。
     """
 
     event: Literal[
         "assistant_tool_calls", "tool_result", "answer",
-        "tool", "citations", "delta", "actions", "done",
+        "tool", "citations", "delta", "actions", "done", "interrupt", "order_selected",
     ]
     name: str
     label: str
     text: str
     items: list[Citation] | list[SuggestedAction]
     message: AIMessage | ToolMessage
+    interrupt_id: str
+    type: str
+    orders: list[dict]
+    expires_at: str
+    order: dict
 
 
 async def stream_graph(
@@ -48,10 +55,11 @@ async def stream_graph(
     *,
     graph: CompiledStateGraph,
     config: RunnableConfig,
+    resume: Command | None = None,
 ) -> AsyncIterator[GraphEvent]:
     """执行完整客服流程，通过 yield 逐条向聊天服务返回事件。
 
-    生成答案时逐段返回 delta；图成功结束后返回完整 answer 供保存，再返回 done。
+    生成答案时逐段返回 delta；成功结束后返回 answer 供保存，再返回 done。选单暂停只返回 interrupt。
     本函数的调用方是 services/chat.py，具体节点顺序由 build.py 中的连线决定。
     """
     # 1. 图已由 service 准备好，这里只记录本轮待转发的结果。
@@ -65,8 +73,9 @@ async def stream_graph(
     summary = {
         "conversation_id": state["conversation_id"],
         "status": "cancelled",
-        "intent": None,
-        "route": None,
+        "intent": state["intent"] if resume is not None else None,
+        "intent_confidence": state["intent_confidence"] if resume is not None else None,
+        "route": route_by_intent(state) if resume is not None else None,
         "nodes": [],
         "tools": [],
         "agent_steps": 0,
@@ -81,7 +90,7 @@ async def stream_graph(
         # recursion_limit 限制图的执行步数，与 Agent 自己的模型调用次数限制分别生效。
         # 调用方停止读取时，aclosing 负责关闭图的迭代器，让未完成的执行得到清理。
         async with aclosing(graph.astream(
-            state, config=config,
+            resume if resume is not None else state, config=config,
             stream_mode=["messages", "updates"], version="v2",
         )) as events:
             async for part in events:
@@ -104,11 +113,19 @@ async def stream_graph(
                 for node, update in part["data"].items():
                     if not update:
                         continue
+                    if node == "__interrupt__":
+                        # 选单是正常暂停；保留检查点，结束当前连接，不发布 answer 或 done。
+                        summary["status"] = "paused"
+                        for item in update:
+                            yield {"event": "interrupt", "interrupt_id": item.id, **item.value}
+                        continue
 
                     summary["nodes"].append(node)
-                    for field in ("intent", "route", "agent_steps", "tokens_used", "token_usage_estimated"):
+                    for field in ("intent", "intent_confidence", "route", "agent_steps", "tokens_used", "token_usage_estimated"):
                         if field in update:
                             summary[field] = update[field]
+                    if "intent" in update and "route" not in update:
+                        summary["route"] = route_by_intent(update)
                     if "agent_stop_reason" in update:
                         summary["stop_reason"] = update["agent_stop_reason"]
 
@@ -118,6 +135,15 @@ async def stream_graph(
                         for message in update.get("messages", [])
                         if isinstance(message, ToolMessage)
                     )
+
+                    # 节点返回后立即记录；累计耗时从本次请求开始计算，不是节点自身耗时。
+                    trace = update.get("trace") or []
+                    logger.info("graph_node %s", json.dumps({
+                        "conversation_id": state["conversation_id"],
+                        "node": node,
+                        "outcome": trace[-1].get("outcome") if trace else "completed",
+                        "total_elapsed_ms": round((perf_counter() - started) * 1000),
+                    }, ensure_ascii=False))
 
                     # 最终答复被长度限制截断时，前端可能已收到部分文字，不能再当作成功答复收尾。
                     if node == "agent_llm" and update.get("agent_stop_reason") == "output_limit":
@@ -133,6 +159,10 @@ async def stream_graph(
 
                     if "suggested_actions" in update:
                         actions = update["suggested_actions"]
+
+                    # 只有用户点选后才通知前端确认，识别到单号时不重复生成选单记录。
+                    if node == "fetch_order" and update.get("order_data") and update.get("messages"):
+                        yield {"event": "order_selected", "order": update["order_data"]}
 
                     # 发送完整的新引用列表；前端用它更新本轮答复的来源。
                     if "citations" in update and update["citations"] != citations:
@@ -170,6 +200,8 @@ async def stream_graph(
                                 yield {"event": "delta", "text": message.text}
 
         # 4. 图正常结束且有完整答复，才允许 service 保存并发出完成事件。
+        if summary["status"] == "paused":
+            return
         if answer is None:
             raise ValueError("客服流程未产生完整答复。")
 

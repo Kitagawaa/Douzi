@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from app.graph.state import ConversationState
 
 
-STOP_REPLY = "本次查询已达到处理上限，暂时无法继续。您可以缩小问题范围后再试。"
+STOP_REPLY = "本次查询已达到处理上限，暂时无法继续。您可以联系人工客服，或缩小问题范围后再试。"
 
 
 def stop_reply(state: ConversationState) -> dict:
@@ -27,6 +27,6 @@ def stop_reply(state: ConversationState) -> dict:
         ) for call in last.tool_calls)
     messages.append(AIMessage(STOP_REPLY))
     return {
-        "messages": messages, "answer": STOP_REPLY, "suggested_actions": [],
+        "messages": messages, "answer": STOP_REPLY, "suggested_actions": [{"type": "transfer_human"}],
         "trace": [*state["trace"], {"node": "stop_reply", "outcome": reason}],
     }

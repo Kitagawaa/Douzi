@@ -10,9 +10,8 @@ from langgraph.graph import END, START, StateGraph
 from app.core import embeddings, reranker
 from app.db import knowledge_repository, low_confidence_repository
 from app.graph.nodes.confidence_check import confidence_check
-from app.graph.nodes.coref import coref
 from app.graph.nodes.fallback_reply import fallback_reply
-from app.graph.nodes.forced_rag import forced_rag
+from app.graph.nodes.retrieve_knowledge import retrieve_knowledge
 from app.graph.routing import route_by_confidence, route_by_intent
 from app.graph.state import ConversationState, initial_turn_state
 from app.knowledge_base import retrieval
@@ -25,33 +24,33 @@ def anyio_backend():
 
 def knowledge_state(intent="商品咨询"):
     state = initial_turn_state(user_id="user-1", conversation_id=None, message="  那运费呢？  ")
-    state.update(coref(state))
+    state["resolved_query"] = state["messages"][-1].content
     state["intent"] = intent
     return state
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("intent", ["商品咨询", "退款退货"])
-async def test_forced_rag_retrieves_resolved_question_and_preserves_evidence(monkeypatch, intent):
+@pytest.mark.parametrize("intent", ["商品咨询"])
+async def test_retrieve_knowledge_retrieves_resolved_question_and_preserves_evidence(monkeypatch, intent):
     result = retrieval.RetrievalResult([
         {"id": 1, "score": .9, "source_file": "规则.md", "section_path": "配送 / 运费",
          "questions": "运费", "answer": "满99元包邮"},
     ], "matched", .9, .3, [])
     result.retrieved_chunks = deepcopy(result.hits)
     search = AsyncMock(return_value=result)
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     state = knowledge_state(intent)
     state["resolved_query"] = "运费怎么算？"
     before = deepcopy(state)
 
-    update = await forced_rag(state)
+    update = await retrieve_knowledge(state)
 
-    search.assert_awaited_once_with("运费怎么算？")
+    search.assert_awaited_once_with("运费怎么算？", model=None)
     assert update == {
         "route": "knowledge", "retrieval_result": result,
         "citations": [{"n": 1, "chunk_id": 1, "question": "运费", "answer": "满99元包邮",
                        "source_file": "规则.md", "section_path": "配送 / 运费"}],
-        "trace": [*before["trace"], {"node": "forced_rag", "outcome": "matched"}],
+        "trace": [*before["trace"], {"node": "retrieve_knowledge", "outcome": "matched"}],
     }
     assert state == before
     assert update["retrieval_result"].hits[0]["answer"] == "满99元包邮"
@@ -131,7 +130,7 @@ async def test_fallback_records_original_question_and_returns_only_new_reply(mon
     assert len(update["messages"]) == 1
     assert isinstance(update["messages"][0], AIMessage)
     assert update["messages"][0].content == update["answer"]
-    assert update["suggested_actions"] == []
+    assert update["suggested_actions"] == [{"type": "transfer_human"}]
     assert update["trace"] == [*before["trace"], {"node": "fallback_reply", "outcome": "reply"}]
     assert state == before
 
@@ -179,38 +178,38 @@ async def test_record_cancellation_propagates_without_fallback(monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("intent", ["订单", "物流", "售后", "投诉", "闲聊"])
-async def test_forced_rag_rejects_nonknowledge_intents_before_search(monkeypatch, intent):
+async def test_retrieve_knowledge_rejects_nonknowledge_intents_before_search(monkeypatch, intent):
     search = AsyncMock()
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
 
     with pytest.raises(ValueError):
-        await forced_rag(knowledge_state(intent))
+        await retrieve_knowledge(knowledge_state(intent))
 
     search.assert_not_awaited()
 
 
 @pytest.mark.anyio
-async def test_forced_rag_requires_prepared_question_before_search(monkeypatch):
+async def test_retrieve_knowledge_requires_prepared_question_before_search(monkeypatch):
     search = AsyncMock()
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     state = knowledge_state()
     state["resolved_query"] = " "
 
     with pytest.raises(ValueError):
-        await forced_rag(state)
+        await retrieve_knowledge(state)
 
     search.assert_not_awaited()
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("error", [ConnectionError, TimeoutError, asyncio.CancelledError])
-async def test_forced_rag_propagates_failure_without_updating_state(monkeypatch, error):
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(side_effect=error()))
+async def test_retrieve_knowledge_propagates_failure_without_updating_state(monkeypatch, error):
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(side_effect=error()))
     state = knowledge_state()
     before = deepcopy(state)
 
     with pytest.raises(error):
-        await forced_rag(state)
+        await retrieve_knowledge(state)
 
     assert state == before
 
@@ -219,15 +218,14 @@ def knowledge_branch():
     # 只组装本次知识分支；agent 出口停在交接前，不用假 Agent 生成答案。
     builder = StateGraph(ConversationState)
     for name, node in (
-        ("coref", coref), ("forced_rag", forced_rag),
+        ("retrieve_knowledge", retrieve_knowledge),
         ("confidence_check", confidence_check), ("fallback_reply", fallback_reply),
     ):
         builder.add_node(name, node)
-    builder.add_edge(START, "coref")
-    builder.add_conditional_edges("coref", route_by_intent, {
-        "knowledge": "forced_rag", "business": END, "complaint": END, "chitchat": END,
+    builder.add_conditional_edges(START, route_by_intent, {
+        "knowledge": "retrieve_knowledge", "refund_flow": END, "business": END, "complaint": END, "chitchat": END,
     })
-    builder.add_edge("forced_rag", "confidence_check")
+    builder.add_edge("retrieve_knowledge", "confidence_check")
     builder.add_conditional_edges("confidence_check", route_by_confidence, {
         "agent": END, "fallback": "fallback_reply",
     })
@@ -240,7 +238,9 @@ def knowledge_branch():
     (None, "no_hit", False), (.29, "low_score", False),
     (.3, "matched", True), (.31, "matched", True),
 ])
-async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatch, score, status, sufficient):
+async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatch, score, status, sufficient, graph_model, graph_responses):
+    graph_responses["items"] = [{"content": '{"terms":[]}'}]
+    monkeypatch.setattr(retrieval, "get_chat_model", lambda: graph_model)
     monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[.1] * 1024))
     monkeypatch.setattr(retrieval, "_search_hits", AsyncMock(return_value=[] if score is None else [{"id": 1, "score": .01}]))
     monkeypatch.setattr(knowledge_repository, "get_vectorized_chunks_by_ids", AsyncMock(return_value={
@@ -252,6 +252,7 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
     monkeypatch.setattr(low_confidence_repository, "add_question", add)
     state = initial_turn_state(user_id="user-1", conversation_id=None, message="运费怎么算？")
     state["intent"] = "商品咨询"
+    state["resolved_query"] = state["messages"][-1].content
 
     result = await knowledge_branch().ainvoke(state)
 
@@ -259,7 +260,7 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
     assert result["evidence_sufficient"] is sufficient
     assert result["route"] == "knowledge"
     assert [entry["node"] for entry in result["trace"]] == [
-        "coref", "forced_rag", "confidence_check", *([] if sufficient else ["fallback_reply"]),
+        "retrieve_knowledge", "confidence_check", *([] if sufficient else ["fallback_reply"]),
     ]
     if sufficient:
         assert result["answer"] == ""
@@ -277,21 +278,22 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("intent,should_retrieve", [
-    ("商品咨询", True), ("退款退货", True), ("订单", False), ("物流", False),
+    ("商品咨询", True), ("退款退货", False), ("订单", False), ("物流", False),
     ("售后", False), ("投诉", False), ("闲聊", False),
 ])
 async def test_only_knowledge_routes_enter_retrieval_and_gate(monkeypatch, intent, should_retrieve):
     search = AsyncMock(return_value=retrieval.RetrievalResult([], "matched", .9, .3, []))
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     state = initial_turn_state(user_id="user-1", conversation_id=None, message="测试问题")
     state["intent"] = intent
+    state["resolved_query"] = state["messages"][-1].content
 
     result = await knowledge_branch().ainvoke(state)
 
     if should_retrieve:
-        search.assert_awaited_once_with("测试问题")
+        search.assert_awaited_once_with("测试问题", model=None)
         assert result["evidence_sufficient"] is True
     else:
         search.assert_not_awaited()
         assert result["retrieval_result"] is result["evidence_sufficient"] is None
-        assert [entry["node"] for entry in result["trace"]] == ["coref"]
+        assert result["trace"] == []

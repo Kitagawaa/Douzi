@@ -42,6 +42,6 @@ async def fallback_reply(state: ConversationState) -> dict:
         "route": "knowledge",
         "answer": FALLBACK_REPLY,
         "messages": [AIMessage(FALLBACK_REPLY)],
-        "suggested_actions": [],
+        "suggested_actions": [{"type": "transfer_human"}],
         "trace": [*state["trace"], {"node": "fallback_reply", "outcome": "reply"}],
     }

@@ -32,7 +32,8 @@ async def stream_agent_reply(
     messages: list[BaseMessage],
 ) -> AsyncIterator[AgentEvent]:
     """执行一次工具选择，并流式生成最终回答。"""
-    model_with_tools = model.bind_tools(get_all_tools())
+    # 旧入口只处理查询；工单和转人工按钮由 Workflow 的工具节点处理。
+    model_with_tools = model.bind_tools([tool for tool in get_all_tools() if tool.name not in ("create_ticket", "transfer_human")])
     # 让模型判断是否调用工具
     ai_message = await model_with_tools.ainvoke(messages)
 

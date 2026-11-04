@@ -24,7 +24,7 @@ def turn(message="帮我查订单"):
 async def test_runtime_releases_first_delta_before_reply_is_complete(graph_model, graph_responses):
     started, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"content": "请提供订单号。", "chunks": ["请提供", "订单号。"], "control": {"started": started, "pause": release, "closed": closed}},
     ]
     async with aclosing(stream_graph(turn(), graph=build_graph(graph_model), config={"recursion_limit": 40})) as events:
@@ -46,19 +46,26 @@ async def test_runtime_releases_first_delta_before_reply_is_complete(graph_model
 @pytest.mark.anyio
 async def test_runtime_emits_citations_before_reply_and_hides_internal_model_output(monkeypatch, graph_model, graph_responses):
     hit = {"id": 7, "questions": "运费", "answer": "满99元包邮", "source_file": "配送.md", "section_path": "运费"}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit])))
-    graph_responses["items"] = [{"content": '{"intent":"商品咨询"}'}, {"chunks": ["满99元", "包邮。[1]"]}]
+    search = AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit]))
+    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    graph_responses["items"] = [
+        {"content": '{"intent":"商品咨询","confidence":0.95}'},
+        {"content": '{"terms":["邮费"]}'}, {"chunks": ["满99元", "包邮。[1]"]},
+    ]
 
     events = [e async for e in stream_graph(turn("运费怎么算？"), graph=build_graph(graph_model), config={"recursion_limit": 40})]
 
     assert [e["event"] for e in events] == ["citations", "delta", "delta", "answer", "done"]
     assert events[0]["items"][0]["chunk_id"] == 7
     assert "kind" not in str(events)
+    assert "".join(e["text"] for e in events if e["event"] == "delta") == "满99元包邮。[1]"
+    search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费")
+    assert graph_responses["requests"][1]["stream"] is False
 
 
 @pytest.mark.anyio
 async def test_runtime_fixed_reply_does_not_call_agent(graph_model, graph_responses):
-    graph_responses["items"] = [{"content": '{"intent":"闲聊"}'}]
+    graph_responses["items"] = [{"content": '{"intent":"闲聊","confidence":0.95}'}]
     events = [e async for e in stream_graph(turn("你好"), graph=build_graph(graph_model), config={"recursion_limit": 40})]
     assert [e["event"] for e in events] == ["delta", "answer", "done"]
     assert events[0]["text"] == events[1]["message"].content
@@ -67,7 +74,7 @@ async def test_runtime_fixed_reply_does_not_call_agent(graph_model, graph_respon
 
 @pytest.mark.anyio
 async def test_runtime_truncated_reply_does_not_publish_success(graph_model, graph_responses):
-    graph_responses["items"] = [{"content": '{"intent":"订单"}'}, {"chunks": ["半段"], "finish_reason": "length"}]
+    graph_responses["items"] = [{"content": '{"intent":"订单","confidence":0.95}'}, {"chunks": ["半段"], "finish_reason": "length"}]
     seen = []
     with pytest.raises(ValueError):
         async for event in stream_graph(turn(), graph=build_graph(graph_model), config={"recursion_limit": 40}):
@@ -79,7 +86,7 @@ async def test_runtime_truncated_reply_does_not_publish_success(graph_model, gra
 async def test_closing_runtime_cancels_underlying_model_stream(graph_model, graph_responses):
     started, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"chunks": ["首段", "后续"], "control": {"started": started, "pause": release, "closed": closed}},
     ]
     events = stream_graph(turn(), graph=build_graph(graph_model), config={"recursion_limit": 40})
@@ -92,7 +99,7 @@ async def test_closing_runtime_cancels_underlying_model_stream(graph_model, grap
 @pytest.mark.anyio
 async def test_streamed_reply_uses_latest_cumulative_usage_instead_of_adding_each_chunk(graph_model, graph_responses):
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"chunks": ["请提供", "订单号。"], "repeat_usage": True},
     ]
     updates = []
@@ -109,7 +116,7 @@ async def test_streamed_reply_uses_latest_cumulative_usage_instead_of_adding_eac
 @pytest.mark.parametrize("finish_reason", [None, "content_filter"])
 async def test_incomplete_or_filtered_model_stream_never_becomes_success(graph_model, graph_responses, finish_reason):
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"chunks": ["只有半段"], "finish_reason": finish_reason, "control": {"eof": finish_reason is None}},
     ]
     seen = []
@@ -126,7 +133,7 @@ async def test_tool_prelude_streams_before_completion_without_exposing_tool_fiel
     monkeypatch.setattr(query_order, "coroutine", AsyncMock(return_value={"status": "PRIVATE_RESULT"}))
     release, closed = asyncio.Event(), asyncio.Event()
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"content": "我来查询一下。", "same_chunk": True, "tool_calls": [{
             "id": "PRIVATE_CALL_ID", "type": "function",
             "function": {"name": "query_order", "arguments": '{"order_id":"PRIVATE_ARGUMENT"}'},
@@ -154,7 +161,7 @@ async def test_runtime_keeps_numbering_when_agent_retrieves_more_knowledge(monke
 
     first = {"id": 7, "questions": "运费", "answer": "满99元包邮", "source_file": "配送.md"}
     second = {**first, "id": 9, "questions": "退货运费", "answer": "依退货原因确定"}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(side_effect=[
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(side_effect=[
         retrieval.RetrievalResult([first], "matched", .9, .3, [first]),
         retrieval.RetrievalResult([second], "matched", .9, .3, [second]),
     ]))
@@ -187,11 +194,35 @@ def agent_log_records(caplog):
 def graph_summaries(records):
     import json
     return [json.loads(record.getMessage().removeprefix("graph_run "))
-            for record in records.records if record.name == "agent"]
+            for record in records.records if record.name == "agent" and record.getMessage().startswith("graph_run ")]
+
+
+@pytest.mark.anyio
+async def test_completed_nodes_are_logged_before_turn_finishes(graph_model, graph_responses, agent_log_records):
+    import json
+
+    graph_responses["items"] = [{"content": '{"intent":"闲聊","confidence":0.95}'}]
+    state = turn("PRIVATE_QUESTION")
+    state["conversation_id"] = 1001
+    async with aclosing(stream_graph(state, graph=build_graph(graph_model), config={})) as events:
+        assert (await anext(events))["event"] == "delta"
+        nodes = [json.loads(record.getMessage().removeprefix("graph_node "))
+                 for record in agent_log_records.records if record.getMessage().startswith("graph_node ")]
+        assert [item["node"] for item in nodes] == ["coref", "classify_intent", "chitchat_reply"]
+        assert all(item["conversation_id"] == 1001 for item in nodes)
+        assert nodes[0]["outcome"] == "passthrough"
+        assert nodes[1]["outcome"] == "闲聊"
+        assert all(item["total_elapsed_ms"] >= 0 for item in nodes)
+        assert "PRIVATE_" not in str(nodes)
+        assert graph_summaries(agent_log_records) == []
+        assert (await anext(events))["event"] == "answer"
+        assert len(graph_summaries(agent_log_records)) == 1
 
 
 @pytest.mark.anyio
 async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch, graph_model, graph_responses, agent_log_records):
+    import json
+
     from test_graph_build import classified, tool_request
     from app.tools.builtin.orders import query_order
     monkeypatch.setattr(query_order, "coroutine", AsyncMock(return_value={"private": "PRIVATE_RESULT"}))
@@ -207,6 +238,7 @@ async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch
     assert summary["conversation_id"] == 1001
     assert summary["status"] == "success"
     assert summary["intent"] == "订单" and summary["route"] == "business"
+    assert summary["intent_confidence"] == .95
     assert summary["nodes"] == ["coref", "classify_intent", "agent_llm", "agent_tools", "agent_llm"]
     assert summary["tools"] == [{"name": "query_order", "status": "success"}]
     assert summary["agent_steps"] == 2 and summary["tokens_used"] == 30
@@ -214,11 +246,15 @@ async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch
     assert summary["stop_reason"] is None and summary["error_type"] is None
     assert summary["elapsed_ms"] >= 0
     assert "PRIVATE_" not in str(summary)
+    node_logs = [json.loads(record.getMessage().removeprefix("graph_node "))
+                 for record in agent_log_records.records if record.getMessage().startswith("graph_node ")]
+    assert [item["node"] for item in node_logs] == summary["nodes"]
+    assert "PRIVATE_" not in str(node_logs)
 
 
 @pytest.mark.anyio
 async def test_graph_error_summary_keeps_progress_and_error_type(graph_model, graph_responses, agent_log_records):
-    graph_responses["items"] = [{"content": '{"intent":"订单"}'}, {"chunks": ["PRIVATE_PARTIAL"], "control": {"error": RuntimeError("PRIVATE_ERROR")}}]
+    graph_responses["items"] = [{"content": '{"intent":"订单","confidence":0.95}'}, {"chunks": ["PRIVATE_PARTIAL"], "control": {"error": RuntimeError("PRIVATE_ERROR")}}]
     with pytest.raises(RuntimeError):
         _ = [e async for e in stream_graph(turn(), graph=build_graph(graph_model), config={"recursion_limit": 40})]
     summary, = graph_summaries(agent_log_records)
@@ -233,7 +269,7 @@ async def test_graph_error_summary_keeps_progress_and_error_type(graph_model, gr
 async def test_graph_close_writes_one_cancelled_summary(graph_model, graph_responses, agent_log_records, cancel_task):
     closed, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"chunks": ["首段", "后续"], "control": {"pause": release, "closed": closed, "started": started}},
     ]
     async with aclosing(stream_graph(turn(), graph=build_graph(graph_model), config={"recursion_limit": 40})) as events:
@@ -253,7 +289,7 @@ async def test_graph_close_writes_one_cancelled_summary(graph_model, graph_respo
 
 @pytest.mark.anyio
 async def test_graph_success_is_logged_before_answer_and_not_changed_on_close(graph_model, graph_responses, agent_log_records):
-    graph_responses["items"] = [{"content": '{"intent":"闲聊"}'}]
+    graph_responses["items"] = [{"content": '{"intent":"闲聊","confidence":0.95}'}]
     async with aclosing(stream_graph(turn("你好"), graph=build_graph(graph_model), config={"recursion_limit": 40})) as events:
         assert (await anext(events))["event"] == "delta"
         assert graph_summaries(agent_log_records) == []
@@ -270,7 +306,7 @@ async def test_graph_logs_stop_reason_and_reported_usage(monkeypatch, graph_mode
     from test_graph_build import tool_request
     monkeypatch.setattr(agent_llm, "MAX_AGENT_STEPS", 1)
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"content": "PRIVATE_PARTIAL", "finish_reason": "length"} if truncated
         else tool_request("query_order", {"order_id": "1001"}, "pending"),
     ]
@@ -290,7 +326,7 @@ async def test_graph_logs_stop_reason_and_reported_usage(monkeypatch, graph_mode
 async def test_cancel_keeps_all_tools_from_completed_node(monkeypatch, graph_model, graph_responses, agent_log_records, close_on):
     from test_graph_build import classified, tool_request
     hit = {"id": 7, "questions": "运费", "answer": "满99元包邮", "source_file": "规则.md"}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(
         return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit]),
     ))
     calls = [
@@ -309,3 +345,21 @@ async def test_cancel_keeps_all_tools_from_completed_node(monkeypatch, graph_mod
         {"name": "query_faq", "status": "success"},
         {"name": "query_order", "status": "success"},
     ]
+
+
+@pytest.mark.anyio
+async def test_coref_output_reaches_classifier_without_leaking_into_sse(graph_model, graph_responses):
+    from langchain_core.messages import HumanMessage, AIMessage
+
+    state = initial_turn_state(user_id='user-1', conversation_id=None, message='它到哪了？',
+                               history=[HumanMessage('订单1001'), AIMessage('已发货')])
+    graph_responses['items'] = [
+        {'content': '订单1001到哪了？'}, {'content': '{"intent":"物流","confidence":0.95}'},
+        {'content': '请稍候，我来查询。'},
+    ]
+    events = [e async for e in stream_graph(state, graph=build_graph(graph_model), config={})]
+    assert ''.join(e['text'] for e in events if e['event'] == 'delta') == '请稍候，我来查询。'
+    coref_request, classifier_request, _ = graph_responses['requests']
+    assert coref_request['stream'] is False
+    assert classifier_request['messages'][-1]['content'] == '订单1001到哪了？'
+    assert events[-1]['event'] == 'done'

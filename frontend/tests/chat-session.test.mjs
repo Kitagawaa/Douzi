@@ -4,7 +4,6 @@ import { test } from 'node:test'
 import {
   clearConversationId,
   getConversationId,
-  getOrCreateUserId,
   saveConversationId,
 } from '../src/api/chat-session.ts'
 
@@ -19,14 +18,6 @@ function memoryStorage() {
 }
 
 
-test('keeps one browser user id in local storage', () => {
-  const storage = memoryStorage()
-
-  assert.equal(getOrCreateUserId(storage, () => 'user-1'), 'user-1')
-  assert.equal(getOrCreateUserId(storage, () => 'user-2'), 'user-1')
-})
-
-
 test('reads and replaces the current conversation id', () => {
   const storage = memoryStorage()
 
@@ -37,15 +28,13 @@ test('reads and replaces the current conversation id', () => {
   assert.equal(getConversationId(storage), 1002)
 })
 
-test('new conversation clears the saved conversation and preserves the user', () => {
+test('new conversation clears the saved conversation', () => {
   const storage = memoryStorage()
-  getOrCreateUserId(storage, () => 'user-1')
   saveConversationId(storage, 1001)
 
   clearConversationId(storage)
 
   assert.equal(getConversationId(storage), null)
-  assert.equal(getOrCreateUserId(storage, () => 'user-2'), 'user-1')
   saveConversationId(storage, 1002)
   assert.equal(getConversationId(storage), 1002)
 })

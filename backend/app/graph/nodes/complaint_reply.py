@@ -14,6 +14,9 @@ def complaint_reply(state: ConversationState) -> dict:
         "route": "complaint",
         "answer": COMPLAINT_REPLY,
         "messages": [AIMessage(COMPLAINT_REPLY)],
-        "suggested_actions": [{"type": "transfer_human"}, {"type": "create_ticket"}],
+        "suggested_actions": [{"type": "transfer_human"}, {"type": "create_ticket", "draft": {
+            "ticket_type": "咨询" if state["intent"] == "人工" else "投诉",
+            "description": state["resolved_query"] or state["messages"][-1].content,
+        }}],
         "trace": [*state["trace"], {"node": "complaint_reply", "outcome": "reply"}],
     }

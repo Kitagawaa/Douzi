@@ -10,7 +10,6 @@ from openai import APIConnectionError, APITimeoutError, AuthenticationError
 
 from app.graph.nodes import agent_llm as agent_module
 from app.graph.nodes.agent_llm import agent_llm
-from app.graph.nodes.coref import coref
 from app.graph.state import initial_turn_state
 from app.knowledge_base.retrieval import RetrievalResult
 from app.tools import registry
@@ -23,7 +22,7 @@ def anyio_backend():
 
 def agent_state(question="查订单1001", intent="订单"):
     state = initial_turn_state(user_id="user-1", conversation_id=None, message=question)
-    state.update(coref(state))
+    state["resolved_query"] = state["messages"][-1].content
     state["intent"] = intent
     return state
 
@@ -58,7 +57,7 @@ async def test_agent_answers_in_one_call_with_real_usage(graph_model, graph_resp
     assert request["max_completion_tokens"] == 1024
     assert request["messages"][-1]["content"] == "查订单1001"
     assert {t["function"]["name"] for t in request["tools"]} == {
-        "query_order", "query_product", "query_logistics", "query_faq",
+        "query_order", "query_product", "query_logistics", "query_faq", "transfer_human",
     }
 
 

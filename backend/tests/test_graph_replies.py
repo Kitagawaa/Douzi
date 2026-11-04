@@ -9,7 +9,8 @@ from app.graph.state import initial_turn_state
 
 
 @pytest.mark.parametrize("reply,route,actions", [
-    (complaint_reply, "complaint", [{"type": "transfer_human"}, {"type": "create_ticket"}]),
+    (complaint_reply, "complaint", [{"type": "transfer_human"}, {"type": "create_ticket",
+        "draft": {"ticket_type":"投诉", "description":"本轮问题"}}]),
     (chitchat_reply, "chitchat", []),
 ])
 def test_reply_returns_new_message_and_current_actions_without_mutating_state(reply, route, actions):
@@ -48,6 +49,20 @@ def test_reply_outputs_do_not_share_mutable_data(reply):
     assert second["messages"][0].content == second["answer"]
     assert second["trace"] == [{"node": reply.__name__, "outcome": "reply"}]
     assert second["suggested_actions"] == (
-        [{"type": "transfer_human"}, {"type": "create_ticket"}] if reply is complaint_reply else []
+        [{"type": "transfer_human"}, {"type": "create_ticket", "draft": {
+            "ticket_type":"投诉", "description":"你好"}}] if reply is complaint_reply else []
     )
     assert state["trace"] == state["suggested_actions"] == []
+
+
+def test_other_reply_has_separate_guidance_and_clears_actions():
+    state = initial_turn_state(user_id="user-1", conversation_id=None, message="帮我写代码")
+    state["intent"] = "其他"
+    state["suggested_actions"] = [{"type": "create_ticket"}]
+    update = chitchat_reply(state)
+    greeting = chitchat_reply({**state, "intent": "闲聊"})
+    assert update["answer"] != greeting["answer"]
+    assert "具体描述" in update["answer"]
+    assert update["messages"][0].content == update["answer"]
+    assert update["route"] == "chitchat"
+    assert update["suggested_actions"] == []

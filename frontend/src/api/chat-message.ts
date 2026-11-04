@@ -1,6 +1,14 @@
 import type { ChatMessage, ChatStreamEvent } from '../types/chat'
 
 export function applyChatEvent(message: ChatMessage, event: ChatStreamEvent): ChatMessage {
+  if (event.event === 'conversation') return { ...message, conversationId: event.conversation_id }
+  if (event.event === 'interrupt') return {
+    ...message, content: message.content || '请选择需要处理的模拟订单。',
+    orderSelection: { status: 'pending' },
+  }
+  if (event.event === 'order_selected' && message.orderSelection) return {
+    ...message, orderSelection: { ...message.orderSelection, status: 'selected', order: event.order },
+  }
   if (event.event === 'tool') {
     return { ...message, tools: [...(message.tools ?? []), { name: event.name, label: event.label }] }
   }

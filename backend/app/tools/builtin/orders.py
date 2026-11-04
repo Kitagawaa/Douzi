@@ -5,6 +5,44 @@ from langchain.tools import tool
 from pydantic import Field, StringConstraints
 
 
+# 选单列表和查单工具共用这三条固定模拟订单。
+MOCK_ORDERS = [
+    {
+        "order_id": "1001",
+        "product_name": "自动饮水机",
+        "product_model": "MH-W20",
+        "amount": 199.0,
+        "status": "已签收",
+        "created_at": "2026-10-27",
+        "signed_at": "2026-11-01",
+        "tracking_no": "SF635299210266",
+        "is_mock": True,
+    },
+    {
+        "order_id": "1002",
+        "product_name": "智能猫砂盆 Lite",
+        "product_model": "MH-LP50",
+        "amount": 1299.0,
+        "status": "运输中",
+        "created_at": "2026-11-02",
+        "signed_at": "",
+        "tracking_no": "SF635299210267",
+        "is_mock": True,
+    },
+    {
+        "order_id": "1003",
+        "product_name": "自动喂食器 基础版",
+        "product_model": "MH-FD10",
+        "amount": 259.0,
+        "status": "待付款",
+        "created_at": "2026-11-04",
+        "signed_at": "",
+        "tracking_no": "",
+        "is_mock": True,
+    },
+]
+
+
 @tool
 async def query_order(
     order_id: Annotated[
@@ -14,15 +52,10 @@ async def query_order(
     ],
 ) -> dict:
     """根据订单号查询订单信息及物流单号 tracking_no。查询物流前可先用此工具取得单号，返回 Mock 数据。"""
-    rng = Random(order_id)
-    return {
-        "order_id": order_id, "status": "已发货",
-        "amount": round(rng.uniform(50, 500), 2),
-        "created_at": "2026-09-01 10:00:00",
-        "product_name": rng.choice(["猫爬架", "宠物饮水机", "猫抓板"]),
-        # 由订单号稳定生成，供下一轮物流查询使用。
-        "tracking_no": f"SF{rng.randint(10**11, 10**12 - 1)}",
-    }
+    order = next((item for item in MOCK_ORDERS if item["order_id"] == order_id), None)
+    if order is None:
+        raise ValueError("未找到该模拟订单。")
+    return order
 
 
 @tool

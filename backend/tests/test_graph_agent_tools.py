@@ -33,6 +33,65 @@ def call(name="query_order", args=None, call_id="order-1"):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('intent', ['商品咨询', '订单', '物流', '退款退货', '售后'])
+async def test_handoff_does_not_require_order_or_policy_evidence(intent):
+    state = tool_state([call('transfer_human', {}, 'handoff')])
+    state['intent'] = intent
+    before = deepcopy(state)
+    update = await agent_tools(state)
+    assert update['messages'][0].status == 'success'
+    assert update['suggested_actions'] == [{'type':'transfer_human'}]
+    assert state == before
+
+
+@pytest.mark.anyio
+async def test_handoff_action_is_not_duplicated():
+    state = tool_state([call('transfer_human', {}, 'handoff')])
+    state['suggested_actions'] = [{'type':'transfer_human'}]
+    update = await agent_tools(state)
+    assert update['suggested_actions'] == [{'type':'transfer_human'}]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent,ticket_type', [('退款退货', '退款'), ('售后', '售后')])
+async def test_ticket_tool_returns_form_draft_without_writing(monkeypatch, intent, ticket_type):
+    from app.db import conversation_repository
+    from app.tools.builtin.orders import MOCK_ORDERS
+
+    create = AsyncMock()
+    monkeypatch.setattr(conversation_repository, 'create_ticket', create)
+    state = tool_state([call('create_ticket', {}, 'ticket')], question='这单有质量问题，需要处理')
+    state.update(intent=intent, resolved_query='饮水机有质量问题，需要处理',
+                 order_id='1001', order_data=MOCK_ORDERS[0],
+                 retrieval_result=retrieval.RetrievalResult([{'id':7}], 'matched', .9, .3, []))
+    before = deepcopy(state)
+
+    update = await agent_tools(state)
+
+    assert update['messages'][0].status == 'success'
+    assert update['suggested_actions'] == [{'type':'create_ticket', 'draft':{
+        'ticket_type':ticket_type, 'order_id':'1001', 'description':'饮水机有质量问题，需要处理',
+    }}]
+    assert state == before
+    create.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent,status,order', [('订单', 'matched', True),
+    ('退款退货', 'no_hit', True), ('售后', 'low_score', True), ('退款退货', 'matched', False)])
+async def test_ticket_tool_does_not_offer_form_without_order_and_evidence(intent, status, order):
+    from app.tools.builtin.orders import MOCK_ORDERS
+
+    state = tool_state([call('create_ticket', {}, 'ticket')])
+    state.update(intent=intent, order_id='1001' if order else None,
+                 order_data=MOCK_ORDERS[0] if order else None,
+                 retrieval_result=retrieval.RetrievalResult([{'id':7}] if status == 'matched' else [], status, .9, .3, []))
+    update = await agent_tools(state)
+    assert update['messages'][0].status == 'error'
+    assert not update.get('suggested_actions')
+
+
+@pytest.mark.anyio
 async def test_tools_execute_reads_but_block_write_and_unknown_calls_in_order(monkeypatch):
     writes = []
 
@@ -91,7 +150,7 @@ async def test_tool_execution_cancellation_propagates(monkeypatch):
 @pytest.mark.anyio
 async def test_faq_round_continues_existing_citations_and_keeps_artifact(monkeypatch):
     hit = {"id": 7, "source_file": "规则.md", "section_path": "配送", "questions": "运费", "answer": "新快照"}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult(
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult(
         [hit, {**hit, "id": 9}], "matched", .9, .3, [],
     )))
     state = tool_state([call("query_faq", {"keyword": "运费"}, "faq")])
@@ -110,7 +169,7 @@ async def test_faq_round_continues_existing_citations_and_keeps_artifact(monkeyp
 @pytest.mark.parametrize("write_failure", [False, True])
 async def test_weak_faq_records_current_human_text_and_does_not_block_tools(monkeypatch, caplog, write_failure):
     hit = {"id": 7, "source_file": "规则.md", "section_path": "配送", "questions": "运费", "answer": "私有证据", "score": .2}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult(
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult(
         [], "low_score", .2, .3, [hit],
     )))
     add = AsyncMock(side_effect=RuntimeError("private SQL") if write_failure else None)
@@ -144,7 +203,7 @@ def test_stop_closes_pending_calls_without_executing_tools(monkeypatch):
     assert [m.tool_call_id for m in update["messages"][:-1]] == ["order-1", "logistics"]
     assert all(m.status == "error" and json.loads(m.content)["error"]["code"] == "agent_stopped" for m in update["messages"][:-1])
     assert update["messages"][-1].content == update["answer"]
-    assert update["suggested_actions"] == []
+    assert update["suggested_actions"] == [{"type": "transfer_human"}]
     assert update["trace"][-1] == {"node": "stop_reply", "outcome": "token_limit"}
     assert state == before
     execute.assert_not_called()

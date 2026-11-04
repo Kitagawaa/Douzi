@@ -52,12 +52,12 @@ async def test_repository_persists_conversation_messages_and_ticket() -> None:
             ticket_type="咨询",
         )
         saved_ticket = await conversation_repository.get_ticket(ticket.ticket_no)
-        transferred = await conversation_repository.get_conversation(conversation.id)
+        current = await conversation_repository.get_conversation(conversation.id)
 
         assert saved_ticket is not None
         assert saved_ticket.conversation_id == conversation.id
-        assert transferred is not None
-        assert transferred.status == "已转人工"
+        assert current is not None
+        assert current.status == "进行中"
     finally:
         async with get_session() as session:
             await session.execute(

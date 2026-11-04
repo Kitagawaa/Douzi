@@ -5,7 +5,7 @@
 
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from langchain_core.messages import BaseMessage, HumanMessage
 from langgraph.graph.message import add_messages
@@ -14,12 +14,13 @@ from app.core.citations import Citation
 from app.knowledge_base.retrieval import RetrievalResult
 
 
-Intent = Literal["物流", "订单", "商品咨询", "退款退货", "售后", "投诉", "人工", "闲聊"]
-Route = Literal["knowledge", "business", "complaint", "chitchat"]
+Intent = Literal["物流", "订单", "商品咨询", "退款退货", "售后", "投诉", "人工", "闲聊", "其他"]
+Route = Literal["knowledge", "refund_flow", "business", "complaint", "chitchat"]
 
 
 class SuggestedAction(TypedDict):
     type: Literal["transfer_human", "create_ticket"]
+    draft: NotRequired[dict]  # 表单预填的工单类型、订单号和问题描述。
 
 
 class TraceEntry(TypedDict):
@@ -33,7 +34,10 @@ class ConversationState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     resolved_query: str
     intent: Intent | None
+    intent_confidence: float | None  # 本轮意图判断的把握；None 表示尚未分类。
     route: Route | None
+    order_id: str | None  # 本轮用户选中的模拟订单。
+    order_data: dict | None  # 选单后取得的订单事实，不推测退款原因或商品状态。
     retrieval_result: RetrievalResult | None  # 本轮检索证据、分数与门槛，供证据闸和 Agent 使用。
     evidence_sufficient: bool | None  # None 表示尚未判断；业务类不经过此判断。
     agent_steps: int  # 本轮 Agent 模型调用次数，不是工具数量。
@@ -71,7 +75,10 @@ def initial_turn_state(
         "messages": [*deepcopy(history), HumanMessage(message)],
         "resolved_query": "",
         "intent": None,
+        "intent_confidence": None,
         "route": None,
+        "order_id": None,
+        "order_data": None,
         "retrieval_result": None,
         "evidence_sufficient": None,
         "agent_steps": 0,

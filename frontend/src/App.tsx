@@ -1,14 +1,15 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 
-import { streamChat } from './api/chat'
+import { streamChat, streamResume } from './api/chat'
 import { applyChatEvent } from './api/chat-message'
 import {
   clearConversationId,
   getConversationId,
-  getOrCreateUserId,
   saveConversationId,
 } from './api/chat-session'
 import { MessageContent } from './components/MessageContent'
+import { OrderPicker } from './components/OrderPicker'
+import { TicketDialog } from './components/TicketDialog'
 import { CitationDialog } from './components/CitationDialog'
 import { AnswerFeedback } from './components/AnswerFeedback'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
@@ -16,7 +17,7 @@ import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
-import type { ChatAction, ChatMessage, Citation } from './types/chat'
+import type { ChatAction, ChatMessage, Citation, MockOrder, OrderInterrupt, TicketDraft } from './types/chat'
 
 
 function ServiceIcon() {
@@ -25,6 +26,9 @@ function ServiceIcon() {
     <path d="M15 27h3" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
   </svg>
 }
+
+// 学习项目统一使用这个用户 ID。
+const USER_ID = 'demo-user'
 
 const WELCOME_MESSAGE: ChatMessage = {
   id: 'welcome',
@@ -46,8 +50,12 @@ function App() {
   const [input, setInput] = useState('')
   const [selectedCitation, setSelectedCitation] = useState<Citation | null>(null)
   const [isSending, setIsSending] = useState(false)
+  const [pendingOrder, setPendingOrder] = useState<{ interrupt: OrderInterrupt; messageId: string } | null>(null)
+  const [orderError, setOrderError] = useState('')
+  const [ticketForm, setTicketForm] = useState<{ messageId: string; conversationId: number; draft: TicketDraft } | null>(null)
+  // 防止连续点击重复发送消息或提交选单。
+  const requestBusy = useRef(false)
   const messageListRef = useRef<HTMLDivElement>(null)
-  const userId = useRef(getOrCreateUserId(localStorage, () => crypto.randomUUID()))
   const conversationId = useRef(getConversationId(localStorage))
 
   useEffect(() => {
@@ -70,7 +78,10 @@ function App() {
   }
 
   function handleNewConversation() {
-    if (isSending) return
+    if (requestBusy.current) return
+    setPendingOrder(null)
+    setOrderError('')
+    setTicketForm(null)
     setSelectedCitation(null)
     clearConversationId(localStorage)
     conversationId.current = null
@@ -87,20 +98,26 @@ function App() {
     ))
   }
 
-  function handleAction(messageId: string, actionType: ChatAction['type']) {
-    // 两个操作仅在页面内模拟，各自记录已点击状态，不请求后端。
-    const texts = actionType === 'transfer_human'
-      ? ['已转接人工客服', '您好，我是客服小猫，请问有什么可以帮您的？']
-      : ['工单已创建（模拟）']
+  function handleAction(messageId: string, action: ChatAction) {
+    if (requestBusy.current) return
+    const target = messages.find((message) => message.id === messageId)
+    if (!target?.isComplete || target.isError || target.completedActions?.includes(action.type)) return
+    if (action.type === 'create_ticket') {
+      const savedId = target.conversationId ?? conversationId.current
+      if (savedId !== null) setTicketForm({
+        messageId, conversationId: savedId, draft: action.draft ?? {},
+      })
+      return
+    }
+    // 转人工继续在页面内模拟；建工单由表单提交接口完成。
+    const texts = ['已转接人工客服', '您好，我是客服小猫，请问有什么可以帮您的？']
     const replies: ChatMessage[] = texts.map((content) => ({
       id: crypto.randomUUID(), role: 'assistant', content,
     }))
     setMessages((current) => {
-      const target = current.find((message) => message.id === messageId)
-      if (!target?.isComplete || target.isError || target.completedActions?.includes(actionType)) return current
       return [
         ...current.map((message) => message.id === messageId
-          ? { ...message, completedActions: [...(message.completedActions ?? []), actionType] }
+          ? { ...message, completedActions: [...(message.completedActions ?? []), action.type] }
           : message),
         ...replies,
       ]
@@ -110,7 +127,9 @@ function App() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const message = input.trim()
-    if (!message || isSending) return
+    if (!message || requestBusy.current || pendingOrder) return
+    requestBusy.current = true
+    setOrderError('')
 
     const assistantMessageId = crypto.randomUUID()
     setMessages((current) => [
@@ -124,7 +143,7 @@ function App() {
     try {
       await streamChat(
         {
-          user_id: userId.current,
+          user_id: USER_ID,
           conversation_id: conversationId.current,
           message,
         },
@@ -132,7 +151,10 @@ function App() {
           if (event.event === 'conversation') {
             conversationId.current = event.conversation_id
             saveConversationId(localStorage, event.conversation_id)
-            return
+          }
+          if (event.event === 'interrupt') {
+            setPendingOrder({ interrupt: event, messageId: assistantMessageId })
+            setOrderError('')
           }
           setMessages((current) =>
             current.map((item) => {
@@ -153,6 +175,47 @@ function App() {
         ),
       )
     } finally {
+      requestBusy.current = false
+      setIsSending(false)
+    }
+  }
+
+  async function handleSelectOrder(order: MockOrder) {
+    if (requestBusy.current || !pendingOrder || conversationId.current === null) return
+    requestBusy.current = true
+    setIsSending(true)
+    setOrderError('')
+    const savedId = conversationId.current
+    const selection = pendingOrder
+    const assistantMessageId = crypto.randomUUID()
+    let accepted = false
+    try {
+      await streamResume({ user_id: USER_ID, conversation_id: savedId,
+        interrupt_id: selection.interrupt.interrupt_id, order_id: order.order_id }, (event) => {
+        if (event.event === 'conversation') return
+        if (event.event === 'order_selected') {
+          if (accepted) return
+          accepted = true
+          // 后端接受订单后，才记下用户选择并创建下一条回答。
+          setMessages((current) => [
+            ...current.map((item) => item.id === selection.messageId ? applyChatEvent(item, event) : item),
+            { id: crypto.randomUUID(), role: 'user', content: `已选择模拟订单 ${event.order.order_id}（${event.order.product_name}）` },
+            { id: assistantMessageId, role: 'assistant', content: '', conversationId: savedId },
+          ])
+          setPendingOrder(null)
+          return
+        }
+        if (!accepted) return
+        setMessages((current) => current.map((item) => item.id === assistantMessageId ? applyChatEvent(item, event) : item))
+      })
+      if (!accepted) throw new Error('未收到选单确认，请重试。')
+    } catch (error) {
+      const text = error instanceof Error ? error.message : '选单失败，请稍后重试。'
+      if (accepted) setMessages((current) => current.map((item) => item.id === assistantMessageId
+        ? { ...item, content: text, isError: true } : item))
+      else setOrderError(text)
+    } finally {
+      requestBusy.current = false
       setIsSending(false)
     }
   }
@@ -193,16 +256,21 @@ function App() {
                     ? <MessageContent content={message.content} citations={message.citations} onCitation={setSelectedCitation} />
                     : <p className="user-text">{message.content}</p>
                 ) : <p className="thinking">正在输入…</p>}
+                {message.orderSelection && <div className="order-selection-card">
+                  {message.orderSelection.status === 'pending' ? pendingOrder?.messageId === message.id &&
+                    <OrderPicker pending={pendingOrder.interrupt} busy={isSending} error={orderError} onSelect={handleSelectOrder} />
+                    : <p>已选择模拟订单 {message.orderSelection.order?.order_id}（{message.orderSelection.order?.product_name}）</p>}
+                </div>}
                 {message.role === 'assistant' && message.isComplete && !message.isError && !!message.actions?.length &&
                   <div className="chat-actions">
                     {message.actions.map((action) => (
                       <button
                         key={action.type}
                         type="button"
-                        disabled={message.completedActions?.includes(action.type)}
-                        onClick={() => handleAction(message.id, action.type)}
+                        disabled={isSending || message.completedActions?.includes(action.type)}
+                        onClick={() => handleAction(message.id, action)}
                       >
-                        {action.type === 'transfer_human' ? '转人工' : '建工单'}
+                        {action.type === 'transfer_human' ? '转人工' : action.draft?.ticket_type === '退款' ? '申请退货退款' : '建工单'}
                       </button>
                     ))}
                   </div>}
@@ -221,8 +289,8 @@ function App() {
             id="message"
             rows={1}
             value={input}
-            placeholder="输入你的问题…"
-            disabled={isSending}
+            placeholder={pendingOrder ? '请先选择订单，或点击“新对话”重新开始' : '输入你的问题…'}
+            disabled={isSending || !!pendingOrder}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -231,7 +299,7 @@ function App() {
               }
             }}
           />
-          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={isSending || !input.trim()}>
+          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={isSending || !!pendingOrder || !input.trim()}>
             {isSending ? <span className="sending-indicator">···</span> :
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>}
           </button>
@@ -240,6 +308,16 @@ function App() {
         </div>
       </section>}
       </div>
+      {ticketForm && <TicketDialog draft={ticketForm.draft} userId={USER_ID} conversationId={ticketForm.conversationId}
+        onClose={() => setTicketForm(null)} onCreated={(ticket) => {
+          setMessages((current) => [
+            ...current.map((message) => message.id === ticketForm.messageId
+              ? { ...message, completedActions: [...(message.completedActions ?? []), 'create_ticket' as const] }
+              : message),
+            { id: crypto.randomUUID(), role: 'assistant', content: `工单已创建：${ticket.ticket_no}，状态：${ticket.status}。` },
+          ])
+          setTicketForm(null)
+        }} />}
       {selectedCitation && <CitationDialog citation={selectedCitation} onClose={() => setSelectedCitation(null)} />}
     </main>
   )

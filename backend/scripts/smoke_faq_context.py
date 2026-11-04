@@ -9,7 +9,6 @@ from time import perf_counter
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.config import settings
-from app.tools.builtin import knowledge
 from app.core.llm import get_chat_model
 from app.core.memory import trim_history
 from app.graph.nodes.agent_llm import AGENT_SYSTEM_PROMPT
@@ -41,7 +40,6 @@ async def run(rounds: int, output: Path) -> dict:
     tools = get_all_tools()
     model = get_chat_model().bind_tools(tools)
     report = dict(model=settings.chat_model, base_url=settings.chat_base_url,
-                  query_rewrite_enabled=knowledge.QUERY_REWRITE_ENABLED,
                   prompt_hash=hashlib.sha256(AGENT_SYSTEM_PROMPT.encode()).hexdigest(),
                   tool_schemas=[t.tool_call_schema.model_json_schema() for t in tools],
                   timeout_seconds=30, rounds=rounds, requested=len(CASES)*2*rounds,

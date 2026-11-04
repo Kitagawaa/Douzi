@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ChatRequest(BaseModel):
@@ -7,3 +9,25 @@ class ChatRequest(BaseModel):
     user_id: str = Field(min_length=1)
     conversation_id: int | None = Field(default=None, gt=0)
     message: str = Field(min_length=1)
+
+
+class ResumeRequest(BaseModel):
+    """提交选中的订单，恢复当前会话。"""
+
+    user_id: str = Field(min_length=1)
+    conversation_id: int = Field(gt=0)
+    interrupt_id: str = Field(min_length=1)
+    order_id: str = Field(min_length=1)
+
+
+class CreateTicketRequest(BaseModel):
+    """用户确认提交的工单表单。"""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    user_id: str = Field(min_length=1)
+    conversation_id: int = Field(gt=0)
+    ticket_type: Literal["退款", "售后", "投诉", "咨询"]
+    description: str = Field(min_length=1)
+    order_id: str | None = Field(default=None, min_length=1)
+    reason: Literal["七天无理由", "质量问题", "发错货", "不想要了", "其他"] | None = None

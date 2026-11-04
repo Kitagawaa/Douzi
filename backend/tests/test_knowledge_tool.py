@@ -39,7 +39,7 @@ async def test_knowledge_tool_preserves_source_metadata(monkeypatch):
         {"id": 2, "score": .6, "source_file": "历史对话", "section_path": "历史问答 / 包邮",
          "questions": "运费与包邮", "answer": "未满10元运费"},
     ]))
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     result = await query_faq.ainvoke({"keyword": " 邮费是多少？ "})
     assert result == {"hits": [
         {"chunk_id": 1, "source_file": "配送.md", "section_path": "配送 / 运费",
@@ -52,7 +52,7 @@ async def test_knowledge_tool_preserves_source_metadata(monkeypatch):
 
 @pytest.mark.anyio
 async def test_no_hit_is_a_successful_tool_result(monkeypatch):
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=search_result([])))
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=search_result([])))
     run, = await execute_tool_calls([
         {"name": "query_faq", "args": {"keyword": "无关问题"}, "id": "faq", "type": "tool_call"},
     ])
@@ -70,7 +70,7 @@ async def test_no_hit_is_a_successful_tool_result(monkeypatch):
 ])
 async def test_service_failure_is_an_error_and_not_retried(monkeypatch, failure, code):
     search = AsyncMock(side_effect=failure)
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     run, = await execute_tool_calls([
         {"name": "query_faq", "args": {"keyword": "邮费"}, "id": "faq", "type": "tool_call"},
     ])
@@ -86,7 +86,7 @@ async def test_blank_question_is_rejected_before_search(monkeypatch):
     from app.tools.builtin.knowledge import query_faq
 
     search = AsyncMock()
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     with pytest.raises(ValidationError):
         await query_faq.ainvoke({"keyword": " "})
     search.assert_not_awaited()
@@ -95,7 +95,7 @@ async def test_blank_question_is_rejected_before_search(monkeypatch):
 @pytest.mark.anyio
 async def test_evidence_order_places_best_at_ends(monkeypatch):
     from app.tools.builtin.knowledge import query_faq
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=search_result([
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=search_result([
         {"id": i, "source_file": f"{i}.md", "section_path": f"章节{i}",
          "questions": str(i), "answer": "正文"} for i in range(1, 6)])))
     result = await query_faq.ainvoke({"keyword": "问题"})
@@ -106,80 +106,37 @@ async def test_evidence_order_places_best_at_ends(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_disabled_rewrite_keeps_original_query(monkeypatch):
-    from app.tools.builtin import knowledge
-    from app.core import query_rewrite
+async def test_faq_uses_shared_expansion_search(monkeypatch):
     from app.tools.builtin.knowledge import query_faq
-    monkeypatch.setattr(knowledge, 'QUERY_REWRITE_ENABLED', False)
-    rewrite = AsyncMock()
     search = AsyncMock(return_value=search_result([]))
-    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
-    monkeypatch.setattr(retrieval, 'search_knowledge_result', search)
+    monkeypatch.setattr(retrieval, 'search_knowledge_with_expansion', search)
     await query_faq.ainvoke({'keyword': ' 邮费咋算？ '})
-    rewrite.assert_not_awaited()
     search.assert_awaited_once_with('邮费咋算？')
 
 
 @pytest.mark.anyio
-async def test_enabled_rewrite_passes_standard_and_expansion_once(monkeypatch):
-    from app.tools.builtin import knowledge
-    from app.core import query_rewrite
-    from app.tools.builtin.knowledge import query_faq
-    monkeypatch.setattr(knowledge, 'QUERY_REWRITE_ENABLED', True)
-    rewrite = AsyncMock(return_value=query_rewrite.QueryRewriteResult(
-        standard='运费如何计算？', expanded=['邮费', '配送费']))
-    search = AsyncMock(return_value=search_result([{'id': i, 'source_file': f'{i}.md', 'section_path': f'章节{i}',
-                                     'questions': str(i), 'answer': '正文'} for i in range(1, 6)]))
-    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
+async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(monkeypatch, graph_model, graph_responses):
+    graph_responses['items'] = [{'content': '{"terms":["邮费"]}'}]
+    monkeypatch.setattr(retrieval, 'get_chat_model', lambda: graph_model)
+    search = AsyncMock(return_value=search_result([
+        {'id': 3, 'source_file': '配送.md', 'section_path': '运费', 'questions': '运费', 'answer': '满99元包邮'},
+    ]))
     monkeypatch.setattr(retrieval, 'search_knowledge_result', search)
-    result = await query_faq.ainvoke({'keyword': ' 邮费咋算？ '})
-    rewrite.assert_awaited_once_with('邮费咋算？')
-    search.assert_awaited_once_with('运费如何计算？', bm25_text='运费如何计算？ 邮费 配送费')
-    assert [h['question'] for h in result['hits']] == ['1', '3', '5', '4', '2']
-    assert all(set(h) == {'chunk_id', 'source_file', 'section_path', 'question', 'answer'}
-               for h in result['hits'])
 
-
-@pytest.mark.anyio
-async def test_rewrite_timeout_still_searches_original_question(monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-    from app.tools.builtin import knowledge
-    from app.core import query_rewrite
-    from app.tools.builtin.knowledge import query_faq
-    monkeypatch.setattr(knowledge, 'QUERY_REWRITE_ENABLED', True)
-    factory = Mock()
-    factory.return_value.with_structured_output.return_value = SimpleNamespace(
-        ainvoke=AsyncMock(side_effect=TimeoutError()))
-    monkeypatch.setattr(query_rewrite, 'ChatOpenAI', factory)
-    search = AsyncMock(return_value=search_result([]))
-    monkeypatch.setattr(retrieval, 'search_knowledge_result', search)
-    result = await query_faq.ainvoke({'keyword': '邮费咋算？'})
-    search.assert_awaited_once_with('邮费咋算？', bm25_text='邮费咋算？')
-    assert result['hits'] == []
-    factory.return_value.with_structured_output.return_value.ainvoke.assert_awaited_once()
-
-
-@pytest.mark.anyio
-async def test_enabled_rewrite_does_not_hide_search_failure(monkeypatch):
-    from app.tools.builtin import knowledge
-    from app.core import query_rewrite
-    monkeypatch.setattr(knowledge, 'QUERY_REWRITE_ENABLED', True)
-    rewrite = AsyncMock(return_value=query_rewrite.QueryRewriteResult(standard='运费多少？', expanded=[]))
-    monkeypatch.setattr(query_rewrite, 'rewrite', rewrite)
-    monkeypatch.setattr(retrieval, 'search_knowledge_result', AsyncMock(side_effect=ConnectionError('private endpoint')))
     run, = await execute_tool_calls([
-        {'name': 'query_faq', 'args': {'keyword': '邮费咋算？'}, 'id': 'faq', 'type': 'tool_call'},
+        {'name': 'query_faq', 'args': {'keyword': '运费'}, 'id': 'faq', 'type': 'tool_call'},
     ])
-    assert not run.ok
-    assert json.loads(run.tool_message.content)['error']['code'] == 'connection_error'
-    rewrite.assert_awaited_once()
+
+    assert run.ok
+    assert run.tool_message.artifact is None
+    assert json.loads(run.tool_message.content)['hits'][0]['chunk_id'] == 3
+    search.assert_awaited_once_with('运费', 10, bm25_text='运费 邮费')
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("metadata", [{}, {"source_file": None, "section_path": None}])
 async def test_missing_source_metadata_keeps_original_evidence(monkeypatch, metadata):
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=search_result([
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=search_result([
         {"id": 9, "questions": "原问题", "answer": "原文\n保持不变", **metadata},
     ])))
     run, = await execute_tool_calls([
@@ -203,7 +160,7 @@ async def test_low_confidence_artifact_is_separate_from_content_and_citations(mo
         {'id': 7, 'source_file': '售后.md', 'section_path': '退货',
          'questions': '退货条件', 'answer': '待复盘原文', 'score': .21, 'rrf_score': .03},
     ]
-    monkeypatch.setattr(retrieval, 'search_knowledge_result', AsyncMock(return_value=
+    monkeypatch.setattr(retrieval, 'search_knowledge_with_expansion', AsyncMock(return_value=
         retrieval.RetrievalResult([], status, score, .3, chunks)))
     runs = await execute_tool_calls([
         {'name': 'query_faq', 'args': {'keyword': '退货'}, 'id': 'faq', 'type': 'tool_call'},

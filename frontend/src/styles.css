@@ -534,9 +534,33 @@ button, textarea { font: inherit; }
 .feedback-status { margin-left: 5px; color: var(--muted); font-size: 12px; }
 
 
-/* 回复下方的两个独立模拟操作。 */
+/* 回复下方的转人工和建工单入口。 */
 .chat-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chat-actions button { padding: 6px 12px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 8px; cursor: pointer; }
 .chat-actions button:hover:not(:disabled) { background: var(--accent-border); }
 .chat-actions button:disabled { opacity: .5; cursor: default; }
 .chat-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.order-picker { max-width: 440px; }
+.order-picker-hint { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+.order-picker-list { display: grid; gap: 8px; }
+.order-picker-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #fff; }
+.order-picker-item > strong { font-size: 13px; line-height: 1.5; }
+.order-picker-item > .kb-button { grid-column: 2; grid-row: 1; padding: 5px 8px; border-radius: 6px; font-size: 11px; }
+.order-picker-item .citation-meta { grid-column: 1 / -1; grid-row: 2; margin: 8px 0 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; }
+.order-picker-item .citation-meta div { grid-template-columns: 48px minmax(0, 1fr); align-items: baseline; gap: 4px; }
+.order-picker-item .citation-meta dt { font-size: 11px; }
+.order-picker-item .citation-meta dd { font-size: 12px; line-height: 1.5; }
+.order-selection-card { margin-top: 8px; }
+.order-selection-card > p { margin: 0; font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) {
+  .order-picker-item .citation-meta { grid-template-columns: minmax(0, 1fr); }
+}
+
+.ticket-dialog { width: min(520px, calc(100vw - 24px)); }
+.ticket-hint { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+.ticket-form { display: grid; gap: 16px; }
+.ticket-form label { display: grid; gap: 8px; font-size: 14px; }
+.ticket-form input, .ticket-form select, .ticket-form textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font: inherit; color: inherit; background: #fff; }
+.ticket-form textarea { resize: vertical; }
+.ticket-actions { display: flex; justify-content: flex-end; gap: 12px; }

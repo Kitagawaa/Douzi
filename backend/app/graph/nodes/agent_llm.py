@@ -39,7 +39,7 @@ AGENT_SYSTEM_PROMPT = """你是电商平台的豆子客服。
 - 查询型号参数、商品规格、功能和使用说明时，使用 query_faq，不使用 Mock 商品工具回答型号参数。
 - 通用知识问题不需要订单号或具体商品名。例如“邮费是多少”应直接查询知识库，不要先要求用户提供订单号。
 - 查询订单缺少订单号时，先向用户询问订单号，不要猜测；查询物流时，订单号和物流单号都没有才追问其中一个。编号可来自当前消息或已有会话历史。
-- 同时需要多个独立查询时，可在本轮申请多个工具。工具仅支持查询，不支持退款或创建工单。
+- 同时需要多个独立查询时，可在本轮申请多个工具。create_ticket 只提供工单表单入口，不直接创建工单或执行退款。
 - 工具返回失败时如实说明查询失败，不要把失败当作查询成功，也不要编造结果。
 - 查询后只能依据工具结果回答，不得编造工具没有提供的信息。
 - query_order、query_product、query_logistics 的查询均为 Mock 演示，不代表真实订单或商品数据，也不代表真实物流状态；回复时应简要说明这是模拟查询结果。
@@ -61,7 +61,14 @@ AGENT_SYSTEM_PROMPT = """你是电商平台的豆子客服。
 - 如需另一项知识，可调用 query_faq；只能引用本轮提供的编号。
 - 可以简短说明查询过程；已有依据时直接回答，缺少必要信息时追问用户。
 - 正文不展示内部工具名、原始参数 JSON 或调试内容。
-- 只能查询，不能退款、修改订单、转接人工或创建工单，不声称已执行这些动作。
+- 可以查询或提供工单表单入口，不能直接退款、修改订单、转接人工或创建工单，不声称已执行这些动作。
+
+## 无法继续处理时
+- 任何业务意图都可以调用 transfer_human 提供转人工按钮，不需要订单号或政策证据。
+- 缺少关键政策依据、工具失败无法继续、需要人工核实，或用户要求超出系统能力、规则不允许的操作时，简要说明限制并提供转人工选项，不承诺破例。
+- 信息不足时集中追问一次；用户不愿继续补充、重复要求办理，或明确表达不满时，提供转人工选项，不反复追问同一信息。
+- 用户明确拒绝转人工时尊重其选择。普通问题能够继续解答时，先正常处理，不因一句情绪表达就停止服务。
+- 调用 transfer_human 后，简短引导用户点击下方按钮并结束回复；只提供选项，不声称已接通人工。
 """
 
 
@@ -71,11 +78,12 @@ async def agent_llm(
     model: BaseChatModel,
 ) -> dict:
     """每次执行调用一次模型；图根据返回消息决定查工具、结束或超限收尾。"""
-    # 1. 带上对话、知识资料和只读工具，先检查本轮剩余预算。
+    # 1. 带上对话、知识资料和工具；仅退款／售后路径提供工单入口工具。
     messages, citations, route = prepare_agent_context(state)
     tools = [
         tool for tool in get_all_tools()
         if get_tool_spec(tool.name).permission == "read"
+        and (tool.name != "create_ticket" or route == "refund_flow")
     ]
     output_limit = request_output_limit(state, messages, tools=tools)
     stop_reason = None
@@ -148,7 +156,7 @@ async def agent_llm(
 def prepare_agent_context(state: ConversationState):
     """准备系统指令、知识资料和历史消息，返回 (messages, citations, route)。"""
     route = route_by_intent(state)
-    if route not in ("knowledge", "business"):
+    if route not in ("knowledge", "business", "refund_flow"):
         raise ValueError("Agent 只接受知识或业务路径。")
 
     citations = list(state["citations"])
@@ -163,7 +171,23 @@ def prepare_agent_context(state: ConversationState):
             raise ValueError("知识证据必须先通过证据闸。")
 
     messages = [SystemMessage(AGENT_SYSTEM_PROMPT)]
-    if route == "knowledge":
+    if route == "refund_flow":
+        if not state["order_data"] or result is None:
+            raise ValueError("订单和政策检索结果尚未准备好。")
+        messages.append(SystemMessage(
+            "本轮为模拟订单的退款/售后咨询。根据用户原诉求、选中订单和政策分别说明："
+            "政策支持申请、政策明确不支持、信息或依据不足暂时无法判断。"
+            "相关知识不一定足以支持办理资格，matched也不代表政策完整。"
+            "无有效政策证据时说明无法确认，并调用 transfer_human 提供人工核实选项，不得肯定或否定申请资格。"
+            "缺少必要信息时可集中追问一次，不把未知当作已知；用户拒绝补充或已反复说明时提供转人工选项。"
+            "保持退款、换货、维修、补发的原诉求。不得执行或声称已退款、已建单；"
+            "政策支持申请且必要信息齐全时，调用一次 create_ticket 提供表单入口，再说明依据并结束回复。"
+            "不支持申请或依据不足时不调用 create_ticket，可调用 transfer_human；不要把待付款订单当作已付款退款，保留退款、换货或维修的条件。"
+            "表单入口不代表已提交申请或已创建工单。订单为模拟数据。\n"
+            + json.dumps({"original_question": state["resolved_query"], "order": state["order_data"],
+                          "retrieval_status": result.status}, ensure_ascii=False)
+        ))
+    if route in ("knowledge", "refund_flow"):
         # 这里只放预检索资料；Agent 后续 FAQ 查询结果已经在工具消息中，避免重复添加。
         chunk_ids = {item["id"] for item in result.hits}
         messages.append(HumanMessage(json.dumps({

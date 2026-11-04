@@ -5,12 +5,7 @@ from typing import Annotated
 from langchain.tools import tool
 from pydantic import Field, StringConstraints
 
-from app.core import query_rewrite
 from app.knowledge_base import retrieval
-
-
-# 是否启用问题改写：当前关闭，直接用工具收到的问题检索。
-QUERY_REWRITE_ENABLED = False
 
 
 @tool(response_format="content_and_artifact")
@@ -24,13 +19,8 @@ async def query_faq(
     """查询知识库中的型号参数、商品规格、通用政策、规则、操作流程和使用说明，不需要订单号。
     命中返回问答原文及来源信息；未命中时不能编造政策。不是具体订单或物流查询。
     """
-    if QUERY_REWRITE_ENABLED:
-        rewritten = await query_rewrite.rewrite(keyword)
-        # 标准问题用于向量与精排，扩展词只追加给 BM25。
-        bm25_text = " ".join([rewritten.standard, *rewritten.expanded])
-        result = await retrieval.search_knowledge_result(rewritten.standard, bm25_text=bm25_text)
-    else:
-        result = await retrieval.search_knowledge_result(keyword)
+    # 与知识节点共用扩词检索，工具只负责整理返回内容。
+    result = await retrieval.search_knowledge_with_expansion(keyword)
     # artifact 仅供后端记录，被过滤的证据不进入模型可见内容或引用。
     artifact = None
     if result.status in ("no_hit", "low_score"):

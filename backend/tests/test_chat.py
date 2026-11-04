@@ -82,7 +82,7 @@ def read_events(text):
 
 def reply_responses(graph_responses, text="请提供订单号。", **reply):
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'},
+        {"content": '{"intent":"订单","confidence":0.95}'},
         {"content": text, **reply},
     ]
 
@@ -122,8 +122,10 @@ async def test_chat_sends_previous_history_and_ignores_tool_trace(chat_client, g
         SimpleNamespace(role="assistant", content="订单已经发货", tool_calls=None),
     ]
     reply_responses(graph_responses, "第一轮回答")
+    graph_responses["items"].insert(0, {"content": "第一问"})
     await chat_client.post("/api/chat", json={"user_id": "u", "conversation_id": 1002, "message": "第一问"})
     reply_responses(graph_responses, "第二轮回答")
+    graph_responses["items"].insert(0, {"content": "第二问"})
     await chat_client.post("/api/chat", json={"user_id": "u", "conversation_id": 1002, "message": "第二问"})
     messages = graph_responses["requests"][-1]["messages"]
     assert [m["content"] for m in messages[1:]] == ["查询订单", "订单已经发货", "第一问", "第一轮回答", "第二问"]
@@ -149,7 +151,7 @@ async def test_chat_api_delegates_business_flow_to_service(monkeypatch, chat_cli
 @pytest.mark.anyio
 async def test_chat_emits_tool_events_and_saves_complete_tool_trace(chat_client, graph_responses, fake_repository):
     graph_responses["items"] = [
-        {"content": '{"intent":"物流"}'}, {"tool_calls": [tool_call()]},
+        {"content": '{"intent":"物流","confidence":0.95}'}, {"tool_calls": [tool_call()]},
         {"chunks": ["订单正在运输中，", "位于上海转运中心。"]},
     ]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "物流单号SF635299210266到哪了"})
@@ -184,9 +186,9 @@ async def test_chat_failure_saves_user_but_not_incomplete_answer(failure, chat_c
 @pytest.mark.anyio
 async def test_chat_saves_numbered_snapshot_and_streams_matching_sources(monkeypatch, chat_client, graph_responses, fake_repository):
     hits = [{"id": 12, "source_file": "配送.md", "section_path": "运费", "questions": "运费怎么算？", "answer": "满99元包邮。"}]
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult(hits, "matched", .9, .3, hits)))
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult(hits, "matched", .9, .3, hits)))
     graph_responses["items"] = [
-        {"content": '{"intent":"订单"}'}, {"tool_calls": [tool_call("query_faq", {"keyword": "运费"})]},
+        {"content": '{"intent":"订单","confidence":0.95}'}, {"tool_calls": [tool_call("query_faq", {"keyword": "运费"})]},
         {"content": "满99元包邮。[1]"},
     ]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "订单运费"})
@@ -205,11 +207,11 @@ async def test_chat_records_only_low_confidence_faq_once_per_tool(monkeypatch, c
     original = "那这个退货的事怎么说？"
     hit = {"id": 87, "source_file": "售后.md", "section_path": "退货", "questions": "退货条件", "answer": "证据原文", "score": .21}
     result = retrieval.RetrievalResult([hit] if status == "matched" else [], status, None if status == "no_hit" else .21, .3, [] if status == "no_hit" else [hit])
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=result, side_effect=ConnectionError("private endpoint") if status == "error" else None))
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=result, side_effect=ConnectionError("private endpoint") if status == "error" else None))
     writer = AsyncMock(side_effect=RuntimeError("private SQL") if write_fails else None)
     monkeypatch.setattr(low_confidence_repository, "add_question", writer)
     graph_responses["items"] = [
-        {"content": '{"intent":"售后"}'}, {"tool_calls": [tool_call("query_faq", {"keyword": word}, f"faq-{i}") for i, word in enumerate(["条件", "运费"])]},
+        {"content": '{"intent":"订单","confidence":0.95}'}, {"tool_calls": [tool_call("query_faq", {"keyword": word}, f"faq-{i}") for i, word in enumerate(["条件", "运费"])]},
         {"content": "最终回复"},
     ]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": original})
@@ -267,10 +269,10 @@ async def test_closing_api_body_closes_service_and_model(graph_model, graph_resp
 
 @pytest.mark.anyio
 async def test_chat_weak_pre_retrieval_stops_before_agent_and_records_once(monkeypatch, chat_client, graph_responses, fake_repository):
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult([], "no_hit", None, .3, [])))
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult([], "no_hit", None, .3, [])))
     writer = AsyncMock()
     monkeypatch.setattr(low_confidence_repository, "add_question", writer)
-    graph_responses["items"] = [{"content": '{"intent":"商品咨询"}'}]
+    graph_responses["items"] = [{"content": '{"intent":"商品咨询","confidence":0.95}'}]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "商品政策"})
     assert read_events(response.text)[-1] == {"event": "done"}
     assert len(graph_responses["requests"]) == 1
@@ -287,7 +289,7 @@ async def test_chat_saves_all_visible_text_across_tool_rounds(monkeypatch, chat_
     if stop:
         monkeypatch.setattr(agent_llm, "MAX_AGENT_STEPS", 1)
     graph_responses["items"] = [
-        {"content": '{"intent":"物流"}'},
+        {"content": '{"intent":"物流","confidence":0.95}'},
         {"content": "我来查询一下。", "tool_calls": [tool_call()], "same_chunk": True},
         {"content": "订单已发货。"},
     ]
@@ -309,7 +311,7 @@ async def test_chat_saves_all_visible_text_across_tool_rounds(monkeypatch, chat_
 @pytest.mark.anyio
 async def test_failure_after_tool_prelude_keeps_audit_but_no_success_answer(chat_client, graph_responses, fake_repository):
     graph_responses["items"] = [
-        {"content": '{"intent":"物流"}'},
+        {"content": '{"intent":"物流","confidence":0.95}'},
         {"content": "我来查询一下。", "tool_calls": [tool_call()]},
         {"content": "半段回答", "finish_reason": "length"},
     ]
@@ -327,12 +329,14 @@ async def test_failure_after_tool_prelude_keeps_audit_but_no_success_answer(chat
     ("人工客服", "人工"), ("帮我建个工单", "人工"),
 ])
 async def test_chat_offers_actions_only_after_reply_is_saved(question, intent, chat_client, graph_responses, fake_repository):
-    graph_responses["items"] = [{"content": json.dumps({"intent": intent}, ensure_ascii=False)}]
+    graph_responses["items"] = [{"content": json.dumps({"intent": intent, "confidence": .95}, ensure_ascii=False)}]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": question})
     events = read_events(response.text)
     assert [e["event"] for e in events] == ["conversation", "delta", "actions", "done"]
     assert events[1]["text"] == "您好，您可以选择转人工客服，或创建工单反馈问题。"
-    assert events[2]["items"] == [{"type": "transfer_human"}, {"type": "create_ticket"}]
+    assert events[2]["items"] == [{"type": "transfer_human"}, {"type": "create_ticket", "draft": {
+        "ticket_type": "投诉" if intent == "投诉" else "咨询", "description": question,
+    }}]
     assert [(r.role, r.content) for r in fake_repository.messages[9001]] == [
         ("user", question), ("assistant", events[1]["text"]),
     ]
@@ -340,8 +344,19 @@ async def test_chat_offers_actions_only_after_reply_is_saved(question, intent, c
 
 
 @pytest.mark.anyio
+async def test_other_intent_returns_guidance_without_agent_or_actions(chat_client, graph_responses, fake_repository):
+    graph_responses["items"] = [{"content": '{"intent":"其他","confidence":0.8}'}]
+    response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "帮我写代码"})
+    events = read_events(response.text)
+    assert [e["event"] for e in events] == ["conversation", "delta", "done"]
+    assert "具体描述" in events[1]["text"]
+    assert len(graph_responses["requests"]) == 1
+    assert fake_repository.messages[9001][-1].content == events[1]["text"]
+
+
+@pytest.mark.anyio
 async def test_complaint_save_failure_sends_neither_actions_nor_done(monkeypatch, chat_client, graph_responses, fake_repository):
-    graph_responses["items"] = [{"content": '{"intent":"人工"}'}]
+    graph_responses["items"] = [{"content": '{"intent":"人工","confidence":0.95}'}]
     async def save(*args, **kwargs):
         if args[1] == "assistant":
             raise RuntimeError("save failed")
@@ -360,6 +375,7 @@ async def test_checkpoints_continue_turn_without_reloading_or_duplicating_histor
     reply_responses(graph_responses, "请提供订单号。")
     assert [e async for e in stream_chat("u", 1001, "帮我查订单", graph_model)][-1]["event"] == "done"
     reply_responses(graph_responses, "订单已发货。")
+    graph_responses["items"].insert(0, {"content": "查询订单1001"})
     assert [e async for e in stream_chat("u", 1001, "1001", graph_model)][-1]["event"] == "done"
 
     assert loads.await_count == 1
@@ -382,6 +398,7 @@ async def test_checkpoint_isolates_conversations_and_reloads_after_memory_reset(
 
     monkeypatch.setattr(chat_service, "checkpointer", InMemorySaver())
     reply_responses(graph_responses, "回载后的回答")
+    graph_responses["items"].insert(0, {"content": "继续第一问"})
     _ = [e async for e in stream_chat("u", 1001, "继续第一问", graph_model)]
     assert [m["content"] for m in graph_responses["requests"][-1]["messages"][1:]] == ["第一问", "第一会话回答", "继续第一问"]
     graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
@@ -393,8 +410,8 @@ async def test_checkpoint_isolates_conversations_and_reloads_after_memory_reset(
 @pytest.mark.anyio
 async def test_checkpoint_resets_retrieval_and_actions_for_next_business_turn(monkeypatch, graph_model, graph_responses):
     hit = {"id": 7, "questions": "运费", "answer": "满99元包邮", "source_file": "规则.md"}
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit])))
-    graph_responses["items"] = [{"content": '{"intent":"商品咨询"}'}, {"content": "满99元包邮。[1]"}]
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit])))
+    graph_responses["items"] = [{"content": '{"intent":"商品咨询","confidence":0.95}'}, {"content": "满99元包邮。[1]"}]
     _ = [e async for e in stream_chat("u", 1001, "运费？", graph_model)]
     graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
     config = {"configurable": {"thread_id": "conversation:1001"}}
@@ -402,7 +419,7 @@ async def test_checkpoint_resets_retrieval_and_actions_for_next_business_turn(mo
     assert isinstance(first.values["retrieval_result"], retrieval.RetrievalResult)
     assert first.values["citations"][0]["n"] == 1
 
-    graph_responses["items"] = [{"content": '{"intent":"人工"}'}]
+    graph_responses["items"] = [{"content": "转人工"}, {"content": '{"intent":"人工","confidence":0.95}'}]
     _ = [e async for e in stream_chat("u", 1001, "转人工", graph_model)]
     second = await graph.aget_state(config)
     assert second.values["retrieval_result"] is None
@@ -411,6 +428,7 @@ async def test_checkpoint_resets_retrieval_and_actions_for_next_business_turn(mo
     assert len(second.values["suggested_actions"]) == 2
 
     reply_responses(graph_responses, "请提供订单号。")
+    graph_responses["items"].insert(0, {"content": "查订单"})
     events = [e async for e in stream_chat("u", 1001, "查订单", graph_model)]
     third = await graph.aget_state(config)
     assert third.values["suggested_actions"] == []
@@ -438,3 +456,366 @@ async def test_unsuccessful_turn_does_not_leave_checkpoint(monkeypatch, graph_mo
         with pytest.raises(RuntimeError):
             _ = [e async for e in stream_chat("u", 1001, "查订单", graph_model)]
     assert await chat_service.checkpointer.aget_tuple({"configurable": {"thread_id": "conversation:1001"}}) is None
+
+
+@pytest.mark.anyio
+async def test_refund_pauses_for_order_without_running_retrieval(monkeypatch, chat_client, graph_responses, fake_repository):
+    search = AsyncMock(return_value=retrieval.RetrievalResult([], 'no_hit', None, .3, []))
+    monkeypatch.setattr(retrieval, 'search_knowledge_with_expansion', search)
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', search)
+    graph_responses['items'] = [{'content': '{"intent":"退款退货","confidence":0.95}'}]
+
+    response = await chat_client.post('/api/chat', json={'user_id':'u','message':'我要退货'})
+
+    events = read_events(response.text)
+    assert [e['event'] for e in events] == ['conversation', 'interrupt']
+    assert events[-1]['type'] == 'select_order'
+    assert len(events[-1]['orders']) == 3
+    assert all(order['is_mock'] for order in events[-1]['orders'])
+    search.assert_not_awaited()
+    assert len(graph_responses['requests']) == 1
+    assert [row.role for row in fake_repository.messages[9001]] == ['user']
+    snapshot = await chat_service.checkpointer.aget_tuple({'configurable':{'thread_id':'conversation:9001'}})
+    assert snapshot is not None
+
+
+@pytest.fixture
+def order_repositories(monkeypatch, fake_repository):
+    monkeypatch.setattr(conversation_repository, 'get_conversation', AsyncMock(return_value=
+        SimpleNamespace(id=9001, user_id='u', status='进行中')))
+    monkeypatch.setattr(conversation_repository, 'touch_conversation', AsyncMock())
+
+
+async def pause_order(chat_client, graph_responses, intent='退款退货'):
+    graph_responses['items'] = [{'content': json.dumps({'intent':intent,'confidence':.95})}]
+    response = await chat_client.post('/api/chat', json={'user_id':'u','message':'这单需要售后处理'})
+    return read_events(response.text)[-1]
+
+
+@pytest.mark.anyio
+async def test_refund_reads_order_id_from_question_without_opening_picker(
+    monkeypatch, chat_client, graph_responses, fake_repository,
+):
+    search = AsyncMock(return_value=retrieval.RetrievalResult([], 'no_hit', None, .3, []))
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', search)
+    graph_responses['items'] = [{'content':'{"intent":"退款退货","confidence":0.95}'},
+                               {'content':'订单1002运输中，请说明退款原因。'}]
+
+    response = await chat_client.post('/api/chat', json={'user_id':'u', 'message':'订单1002我要退款'})
+
+    events = read_events(response.text)
+    assert [event['event'] for event in events] == ['conversation', 'delta', 'done']
+    assert json.loads(search.call_args.kwargs['context'])['order_id'] == '1002'
+    assert [message.role for message in fake_repository.messages[9001]] == ['user', 'assistant']
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('question', ['订单1009我要退款', '订单10020我要退款'])
+async def test_refund_with_unknown_order_still_requests_selection(chat_client, graph_responses, question):
+    graph_responses['items'] = [{'content':'{"intent":"退款退货","confidence":0.95}'}]
+    response = await chat_client.post('/api/chat', json={'user_id':'u', 'message':question})
+    assert read_events(response.text)[-1]['event'] == 'interrupt'
+
+
+@pytest.mark.anyio
+async def test_refund_followups_use_coref_order_until_user_changes_it(
+    monkeypatch, chat_client, graph_responses, fake_repository, order_repositories,
+):
+    hit = {'id':7, 'questions':'已发货订单能否退款', 'answer':'可拒收后申请退款', 'source_file':'FAQ.md'}
+    search = AsyncMock(return_value=retrieval.RetrievalResult([hit], 'matched', .9, .3, [hit]))
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', search)
+    pending = await pause_order(chat_client, graph_responses)
+    graph_responses['items'] = [{'content':'订单1002运输中，请说明退款原因。'}]
+    await chat_client.post('/api/chat/resume', json={
+        'user_id':'u', 'conversation_id':9001, 'interrupt_id':pending['interrupt_id'], 'order_id':'1002',
+    })
+
+    graph_responses['items'] = [
+        {'content':'订单1002申请退款，原因是不想要了'},
+        {'content':'{"intent":"退款退货","confidence":0.95}'},
+        {'content':'订单1002可以拒收后申请退款，您是否选择拒收？[1]'},
+    ]
+    response = await chat_client.post('/api/chat', json={
+        'user_id':'u', 'conversation_id':9001, 'message':'不想要了',
+    })
+    assert read_events(response.text)[-1]['event'] == 'done'
+    assert not any(event['event'] in ('interrupt', 'order_selected') for event in read_events(response.text))
+
+    graph_responses['items'] = [
+        {'content':'订单1002不想要了，选择直接拒收并申请退款'},
+        {'content':'{"intent":"退款退货","confidence":0.95}'},
+        {'content':'', 'tool_calls':[tool_call('create_ticket', {}, 'ticket')]},
+        {'content':'请点击申请按钮填写表单，订单1002已预填。[1]'},
+    ]
+    response = await chat_client.post('/api/chat', json={
+        'user_id':'u', 'conversation_id':9001, 'message':'直接拒收吧',
+    })
+    events = read_events(response.text)
+    assert [event['event'] for event in events] == ['conversation', 'citations', 'tool', 'delta', 'actions', 'done']
+    assert events[-2]['items'][0]['draft']['order_id'] == '1002'
+    assert all(json.loads(call.kwargs['context'])['order_id'] == '1002' for call in search.call_args_list)
+    choices = [message for message in fake_repository.messages[9001]
+               if message.role == 'user' and message.content.startswith('已选择模拟订单')]
+    assert len(choices) == 1
+
+    graph_responses['items'] = [
+        {'content':'我要改为订单1001申请退款'},
+        {'content':'{"intent":"退款退货","confidence":0.95}'},
+        {'content':'已改为订单1001，请说明退款原因。'},
+    ]
+    response = await chat_client.post('/api/chat', json={
+        'user_id':'u', 'conversation_id':9001, 'message':'改为订单1001退款',
+    })
+    assert read_events(response.text)[-1]['event'] == 'done'
+    assert json.loads(search.call_args.kwargs['context'])['order_id'] == '1001'
+
+    graph_responses['items'] = [{'content':'重新选择一笔订单申请退款'},
+                               {'content':'{"intent":"退款退货","confidence":0.95}'}]
+    response = await chat_client.post('/api/chat', json={
+        'user_id':'u', 'conversation_id':9001, 'message':'换一单',
+    })
+    assert read_events(response.text)[-1]['event'] == 'interrupt'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent', ['退款退货', '售后'])
+async def test_resume_uses_selected_order_and_skips_classification(monkeypatch, chat_client, graph_responses, fake_repository, order_repositories, intent):
+    hit = {'id':7,'questions':'售后规则','answer':'需核实原因','source_file':'售后.md','section_path':'规则'}
+    search = AsyncMock(return_value=retrieval.RetrievalResult([hit],'matched',.9,.3,[hit]))
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', search)
+    pending = await pause_order(chat_client, graph_responses, intent)
+    order = pending['orders'][0]
+    graph_responses['items'] = [{'content':'这是模拟订单，请补充问题原因。[1]'}]
+    response = await chat_client.post('/api/chat/resume', json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':order['order_id'],
+    })
+    events = read_events(response.text)
+    assert [e['event'] for e in events] == ['conversation','order_selected','citations','delta','done']
+    assert events[1]['order'] == order
+    assert len(graph_responses['requests']) == 2
+    assert json.loads(search.call_args.kwargs['context']) == order
+    assert search.call_args.args == ('这单需要售后处理',)
+    assert [m.role for m in fake_repository.messages[9001]] == ['user','user','assistant']
+    assert order['order_id'] in fake_repository.messages[9001][1].content
+    assert 'original_question' in str(graph_responses['requests'][-1]['messages'])
+    assert order['order_id'] in str(graph_responses['requests'][-1]['messages'])
+    duplicate = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':order['order_id'],
+    })
+    assert '已失效' in duplicate.text
+    assert len(fake_repository.messages[9001]) == 3
+
+
+@pytest.mark.anyio
+async def test_invalid_order_or_owner_does_not_consume_pause(chat_client, graph_responses, fake_repository, order_repositories):
+    pending = await pause_order(chat_client, graph_responses)
+    invalid = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':'not-in-list',
+    })
+    assert '当前列表' in invalid.text
+    wrong_owner = await chat_client.post('/api/chat/resume',json={
+        'user_id':'other','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    })
+    assert '无法访问' in wrong_owner.text
+    stale_card = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':'old-card','order_id':pending['orders'][0]['order_id'],
+    })
+    assert '已失效' in stale_card.text
+    new_text = await chat_client.post('/api/chat',json={'user_id':'u','conversation_id':9001,'message':'随便选一个'})
+    assert '先选择订单' in new_text.text
+    assert '新对话' in new_text.text
+    assert len(fake_repository.messages[9001]) == 1
+    assert len(graph_responses['requests']) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent,ticket_type', [('退款退货','退款'), ('售后','售后')])
+async def test_refund_agent_offers_ticket_form_and_finishes_without_creating(
+    monkeypatch, chat_client, graph_responses, fake_repository, order_repositories, intent, ticket_type,
+):
+    hit = {'id':7, 'questions':'质量问题售后', 'answer':'确认质量问题可申请处理', 'source_file':'售后.md'}
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', AsyncMock(return_value=
+        retrieval.RetrievalResult([hit], 'matched', .9, .3, [hit])))
+    create = AsyncMock()
+    monkeypatch.setattr(conversation_repository, 'create_ticket', create)
+    pending = await pause_order(chat_client, graph_responses, intent)
+    graph_responses['items'] = [{'content':'', 'tool_calls':[tool_call('create_ticket', {}, 'ticket')]},
+                               {'content':'可以提交申请，请点击下方按钮。[1]'}]
+    response = await chat_client.post('/api/chat/resume', json={
+        'user_id':'u', 'conversation_id':9001, 'interrupt_id':pending['interrupt_id'], 'order_id':'1001',
+    })
+    events = read_events(response.text)
+    assert [e['event'] for e in events] == ['conversation','order_selected','citations','tool','delta','actions','done']
+    assert events[-2]['items'] == [{'type':'create_ticket','draft':{
+        'ticket_type':ticket_type, 'order_id':'1001', 'description':'这单需要售后处理',
+    }}]
+    assert all('create_ticket' in {tool['function']['name'] for tool in req['tools']}
+               for req in graph_responses['requests'][1:])
+    assert fake_repository.messages[9001][-1].role == 'assistant'
+    assert [m.role for m in fake_repository.messages[9001]] == ['user','user','assistant','tool','assistant']
+    create.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('answer,status', [('该情形政策不支持申请。','matched'),
+    ('缺少是否人为损坏的信息，需要您补充。','matched'), ('政策依据不足，暂时无法确认。','no_hit')])
+async def test_refund_reply_without_ticket_call_has_no_application_action(
+    monkeypatch, chat_client, graph_responses, order_repositories, answer, status,
+):
+    hit = {'id':7, 'questions':'售后政策', 'answer':'依具体条件处理', 'source_file':'售后.md'}
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', AsyncMock(return_value=
+        retrieval.RetrievalResult([hit] if status == 'matched' else [], status, .9, .3, [])))
+    pending = await pause_order(chat_client, graph_responses)
+    graph_responses['items'] = [{'content':answer}]
+    response = await chat_client.post('/api/chat/resume', json={
+        'user_id':'u', 'conversation_id':9001, 'interrupt_id':pending['interrupt_id'], 'order_id':'1001',
+    })
+    events = read_events(response.text)
+    assert events[-1]['event'] == 'done'
+    assert not any(e['event'] in ('actions', 'interrupt') for e in events)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent,status', [('退款退货', 'no_hit'), ('售后', 'low_score')])
+async def test_agent_can_offer_handoff_without_refund_policy(
+    monkeypatch, chat_client, graph_responses, order_repositories, intent, status,
+):
+    monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', AsyncMock(return_value=
+        retrieval.RetrievalResult([], status, None, .3, [])))
+    pending = await pause_order(chat_client, graph_responses, intent)
+    graph_responses['items'] = [
+        {'content':'', 'tool_calls':[tool_call('transfer_human', {}, 'handoff')]},
+        {'content':'当前政策依据不足，您可以点击下方按钮联系人工客服核实。'},
+    ]
+    response = await chat_client.post('/api/chat/resume', json={
+        'user_id':'u', 'conversation_id':9001, 'interrupt_id':pending['interrupt_id'], 'order_id':'1001',
+    })
+    events = read_events(response.text)
+    assert events[-2:] == [{'event':'actions', 'items':[{'type':'transfer_human'}]}, {'event':'done'}]
+    assert all('transfer_human' in {tool['function']['name'] for tool in req['tools']}
+               for req in graph_responses['requests'][1:])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('intent', ['商品咨询', '订单', '物流'])
+async def test_other_agent_paths_can_offer_handoff(
+    monkeypatch, chat_client, graph_responses, intent,
+):
+    hit = {'id':7, 'questions':'客服规则', 'answer':'特殊情况需要人工核实', 'source_file':'规则.md'}
+    monkeypatch.setattr(retrieval, 'search_knowledge_with_expansion', AsyncMock(return_value=
+        retrieval.RetrievalResult([hit], 'matched', .9, .3, [hit])))
+    graph_responses['items'] = [
+        {'content':json.dumps({'intent':intent, 'confidence':.95}, ensure_ascii=False)},
+        {'content':'', 'tool_calls':[tool_call('transfer_human', {}, 'handoff')]},
+        {'content':'这项要求需要人工核实，您可以点击下方转人工按钮。'},
+    ]
+    response = await chat_client.post('/api/chat', json={'user_id':'u', 'message':'请帮我处理这个特殊情况'})
+    events = read_events(response.text)
+    assert events[-2:] == [{'event':'actions', 'items':[{'type':'transfer_human'}]}, {'event':'done'}]
+    assert not any(event['event'] == 'interrupt' for event in events)
+
+
+@pytest.mark.anyio
+async def test_expired_pause_cannot_be_resumed(monkeypatch, chat_client, graph_responses, order_repositories):
+    from datetime import timedelta
+    monkeypatch.setattr('app.graph.nodes.fetch_order.ORDER_SELECTION_TIMEOUT',timedelta(seconds=-1))
+    pending = await pause_order(chat_client, graph_responses)
+    response = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    })
+    assert '已失效' in response.text
+    assert await chat_service.checkpointer.aget_tuple({'configurable':{'thread_id':'conversation:9001'}}) is None
+
+
+@pytest.mark.anyio
+async def test_weak_refund_evidence_still_reaches_agent(monkeypatch, chat_client, graph_responses, order_repositories):
+    monkeypatch.setattr(retrieval,'search_knowledge_multi_query',AsyncMock(return_value=
+        retrieval.RetrievalResult([], 'low_score', .2, .3, [])))
+    pending = await pause_order(chat_client, graph_responses)
+    graph_responses['items'] = [{'content':'政策依据不足，暂时无法确认，请补充具体问题。'}]
+    response = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    })
+    events = read_events(response.text)
+    assert events[-1]['event'] == 'done'
+    assert not any(e['event']=='actions' for e in events)
+    assert 'low_score' in str(graph_responses['requests'][-1]['messages'])
+    assert '政策依据不足' in response.text
+
+
+@pytest.mark.anyio
+async def test_two_resume_requests_only_advance_once(monkeypatch, chat_client, graph_responses, fake_repository, order_repositories):
+    monkeypatch.setattr(retrieval,'search_knowledge_multi_query',AsyncMock(return_value=
+        retrieval.RetrievalResult([], 'no_hit', None, .3, [])))
+    pending = await pause_order(chat_client, graph_responses)
+    graph_responses.update(items=[{'content':'请补充具体原因。'}], started=asyncio.Event(), pause=asyncio.Event())
+    data = {'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id']}
+    first = asyncio.create_task(chat_client.post('/api/chat/resume',json=data))
+    try:
+        await asyncio.wait_for(graph_responses['started'].wait(), 2)
+        duplicate = await chat_client.post('/api/chat/resume',json=data)
+        assert '正在处理' in duplicate.text
+    finally:
+        graph_responses['pause'].set()
+    response = await first
+    assert read_events(response.text)[-1]['event'] == 'done'
+    assert len(fake_repository.messages[9001]) == 3
+    assert not chat_service._active_threads
+
+
+@pytest.mark.anyio
+async def test_close_after_interrupt_keeps_checkpoint(graph_model, graph_responses, fake_repository):
+    graph_responses['items'] = [{'content':'{"intent":"售后","confidence":0.95}'}]
+    async with aclosing(stream_chat('u',9001,'需要维修',graph_model)) as events:
+        assert (await anext(events))['event'] == 'conversation'
+        assert (await anext(events))['event'] == 'interrupt'
+    snapshot = await chat_service.checkpointer.aget_tuple({'configurable':{'thread_id':'conversation:9001'}})
+    assert snapshot is not None
+    assert not chat_service._active_threads
+
+
+@pytest.mark.anyio
+async def test_resume_retrieval_error_discards_half_run(monkeypatch, chat_client, graph_responses, fake_repository, order_repositories):
+    monkeypatch.setattr(retrieval,'search_knowledge_multi_query',AsyncMock(side_effect=ConnectionError('private upstream')))
+    pending = await pause_order(chat_client, graph_responses)
+    response = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    })
+    assert 'event: error' in response.text
+    assert 'private upstream' not in response.text
+    assert not any(e['event']=='done' for e in read_events(response.text))
+    assert [m.role for m in fake_repository.messages[9001]] == ['user','user']
+    assert await chat_service.checkpointer.aget_tuple({'configurable':{'thread_id':'conversation:9001'}}) is None
+
+
+@pytest.mark.anyio
+async def test_fixed_order_list_matches_query_tool():
+    from app.tools.builtin.orders import MOCK_ORDERS, query_order
+    for order in MOCK_ORDERS:
+        assert await query_order.ainvoke({'order_id': order['order_id']}) == order
+
+
+@pytest.mark.anyio
+async def test_memory_reset_cannot_resume_old_order(chat_client, graph_responses, monkeypatch, order_repositories):
+    pending = await pause_order(chat_client, graph_responses)
+    monkeypatch.setattr(chat_service,'checkpointer',InMemorySaver())
+    result = await chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    })
+    assert '已失效' in result.text
+
+
+@pytest.mark.anyio
+async def test_resume_execution_timeout_cleans_checkpoint(monkeypatch, chat_client, graph_responses, order_repositories):
+    pending = await pause_order(chat_client, graph_responses)
+    monkeypatch.setattr(retrieval,'search_knowledge_multi_query',AsyncMock(return_value=
+        retrieval.RetrievalResult([], 'no_hit', None, .3, [])))
+    monkeypatch.setattr(chat_service,'CHAT_RUN_TIMEOUT_SECONDS',.02,raising=False)
+    graph_responses.update(pause=asyncio.Event(),started=asyncio.Event())
+    response = await asyncio.wait_for(chat_client.post('/api/chat/resume',json={
+        'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':pending['orders'][0]['order_id'],
+    }),timeout=2)
+    assert 'event: error' in response.text
+    assert not any(e['event']=='done' for e in read_events(response.text))
+    assert await chat_service.checkpointer.aget_tuple({'configurable':{'thread_id':'conversation:9001'}}) is None
+    assert not chat_service._active_threads

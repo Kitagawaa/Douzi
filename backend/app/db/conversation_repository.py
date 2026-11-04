@@ -139,7 +139,7 @@ async def create_ticket(
     description: str,
     ticket_type: str,
 ) -> Ticket:
-    """创建工单，并在同一事务中把会话标记为已转人工。"""
+    """创建工单，保留会话当前的处理状态。"""
     async with get_session() as session:
         conversation = await session.get(Conversation, conversation_id)
         if conversation is None:
@@ -152,7 +152,6 @@ async def create_ticket(
             ticket_type=ticket_type,
         )
         session.add(ticket)
-        conversation.status = "已转人工"
 
     return ticket
 

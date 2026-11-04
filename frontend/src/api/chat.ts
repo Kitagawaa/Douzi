@@ -1,4 +1,4 @@
-import type { ChatRequest, ChatStreamEvent } from '../types/chat'
+import type { ChatRequest, ChatStreamEvent, CreateTicketRequest, ResumeRequest, TicketResult } from '../types/chat'
 
 function readFrame(frame: string): { event: string; data: string } {
   let event = 'message'
@@ -16,19 +16,38 @@ function readFrame(frame: string): { event: string; data: string } {
   return { event, data: dataLines.join('\n') }
 }
 
-export async function streamChat(
-  request: ChatRequest,
+export function streamChat(request: ChatRequest, onEvent: (event: ChatStreamEvent) => void): Promise<void> {
+  return readChatStream('/api/chat', request, onEvent)
+}
+
+export function streamResume(request: ResumeRequest, onEvent: (event: ChatStreamEvent) => void): Promise<void> {
+  return readChatStream('/api/chat/resume', request, onEvent)
+}
+
+export async function createTicket(request: CreateTicketRequest): Promise<TicketResult> {
+  const response = await fetch('/api/tickets', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({})) as { detail?: unknown }
+    throw new Error(typeof data.detail === 'string' ? data.detail : '工单创建失败，请检查表单内容后重试。')
+  }
+  return response.json() as Promise<TicketResult>
+}
+
+async function readChatStream(
+  path: string,
+  request: ChatRequest | ResumeRequest,
   onEvent: (event: ChatStreamEvent) => void,
 ): Promise<void> {
-  const response = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   })
-
-  if (!response.ok || !response.body) {
-    throw new Error('请求失败，请稍后重试。')
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({})) as { message?: string; detail?: string }
+    throw new Error(data.message || data.detail || '请求失败，请稍后重试。')
   }
+  if (!response.body) throw new Error('请求失败，请稍后重试。')
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -54,7 +73,7 @@ export async function streamChat(
       }
       const chunk = JSON.parse(data) as ChatStreamEvent
       onEvent(chunk)
-      if (chunk.event === 'done') {
+      if (chunk.event === 'done' || chunk.event === 'interrupt') {
         await reader.cancel()
         return
       }

@@ -26,10 +26,10 @@ def test_initial_turn_state_preserves_history_and_current_question() -> None:
 def test_initial_turn_state_resets_previous_outputs() -> None:
     previous = initial_turn_state(user_id="user-1", conversation_id=1, message="我要投诉")
     previous.update(
-        intent="投诉", route="complaint", answer="上一轮回答", resolved_query="我要投诉",
+        intent="投诉", intent_confidence=.9, route="complaint", answer="上一轮回答", resolved_query="我要投诉",
         suggested_actions=[{"type": "create_ticket"}],
         retrieval_result=RetrievalResult([], "no_hit", None, .3, []),
-        evidence_sufficient=False,
+        evidence_sufficient=False, order_id="MOCK1", order_data={"order_id":"MOCK1"},
         agent_steps=6, tokens_used=12000, token_usage_estimated=True,
         agent_stop_reason="token_limit", citations=[{"n": 1, "chunk_id": 7}],
         trace=[{"node": "complaint_reply", "outcome": "reply"}],
@@ -41,6 +41,8 @@ def test_initial_turn_state_resets_previous_outputs() -> None:
 
     assert state["resolved_query"] == state["answer"] == ""
     assert state["intent"] is state["route"] is None
+    assert state["intent_confidence"] is None
+    assert state["order_id"] is state["order_data"] is None
     assert state["retrieval_result"] is state["evidence_sufficient"] is None
     assert state["agent_steps"] == state["tokens_used"] == 0
     assert state["token_usage_estimated"] is False

@@ -18,9 +18,10 @@ from app.graph.nodes.complaint_reply import complaint_reply
 from app.graph.nodes.confidence_check import confidence_check
 from app.graph.nodes.coref import coref
 from app.graph.nodes.fallback_reply import fallback_reply
-from app.graph.nodes.forced_rag import forced_rag
+from app.graph.nodes.fetch_order import fetch_order
+from app.graph.nodes.retrieve_knowledge import retrieve_knowledge
 from app.graph.nodes.stop_reply import stop_reply
-from app.graph.routing import route_after_agent, route_by_confidence, route_by_intent
+from app.graph.routing import route_after_agent, route_after_retrieval, route_by_confidence, route_by_intent
 from app.graph.state import ConversationState
 
 
@@ -30,7 +31,7 @@ def build_graph(
     """把各个客服处理步骤连接起来，返回一套可运行的对话流程。
 
     model 是调用方提供的语言模型，用于识别意图、执行 Agent 判断和生成最终答复。
-    一次请求先识别问题类型，再分别进入知识检索、业务查询、投诉或闲聊处理。
+    一次请求先识别问题类型；退款售后先选单再检索，其他分别进入知识、业务或固定回复路径。
     Agent 可以多次调用工具，直到能回答、需要追问用户，或达到处理上限。
 
     这里只组装流程；独立验收可用 await graph.ainvoke(state)，正式聊天由运行层用 astream 逐段读取结果。
@@ -40,16 +41,19 @@ def build_graph(
     builder = StateGraph(ConversationState)
 
     # 1. 登记每个处理函数及其名称，后面的连线通过这些名称找到对应步骤。
-    # classify_intent 和 agent_llm 需要调用模型，partial 提前为它们传入 model。
+    # 消息补全、分类、检索扩词和 Agent 使用同一个传入的模型。
     for name, node in (
-        # 取出本轮用户问题，当前原样透传。
-        ("coref", coref),
+        # 根据近期历史补全本轮消息；无历史时直接透传。
+        ("coref", partial(coref, model=model)),
 
-        # 调用模型，将问题分为八类意图。
+        # 调用模型，将问题分为九类意图并记录置信度。
         ("classify_intent", partial(classify_intent, model=model)),
 
-        # 为知识类问题强制检索资料。
-        ("forced_rag", forced_rag),
+        # 检索知识资料，供后续证据检查和回答使用。
+        ("retrieve_knowledge", partial(retrieve_knowledge, model=model)),
+
+        # 暂停等待用户选择模拟订单，恢复后取得订单数据。
+        ("fetch_order", fetch_order),
 
         # 判断检索资料是否足够支持回答。
         ("confidence_check", confidence_check),
@@ -60,7 +64,7 @@ def build_graph(
         # 处理投诉或人工请求，提供转人工、建工单两个独立选项。
         ("complaint_reply", complaint_reply),
 
-        # 使用固定话术回复闲聊。
+        # 使用不同的固定话术回复闲聊或其他意图。
         ("chitchat_reply", chitchat_reply),
 
         # 调用模型，申请查询工具，或直接回答、追问用户。
@@ -74,8 +78,7 @@ def build_graph(
     ):
         builder.add_node(name, node)
 
-    # 2. 所有请求先从这里开始：coref 取出本轮问题，classify_intent 判断问题类型。
-    # coref 目前原样保留用户输入，尚未实现根据历史对话补全指代。
+    # 2. 先补全指代并整理问题，再识别意图；补全结果不覆盖用户原话。
     builder.add_edge(START, "coref")
     # 下一步到意图识别节点
     builder.add_edge("coref", "classify_intent")
@@ -86,7 +89,8 @@ def build_graph(
         "classify_intent",  # 从意图识别节点出发。
         route_by_intent,  # 根据识别出的意图，决定下一步。
         {  # 路由返回值与下一节点的对应关系。
-            "knowledge": "forced_rag",
+            "knowledge": "retrieve_knowledge",
+            "refund_flow": "fetch_order",
             "business": "agent_llm",
             "complaint": "complaint_reply",
             "chitchat": "chitchat_reply",
@@ -95,7 +99,10 @@ def build_graph(
 
     # 4. 查到知识后，先判断资料是否足够支持回答。
     # 足够就交给 Agent；不足则由 fallback_reply 说明暂无明确依据，并记录问题。
-    builder.add_edge("forced_rag", "confidence_check")
+    builder.add_edge("fetch_order", "retrieve_knowledge")
+    builder.add_conditional_edges("retrieve_knowledge", route_after_retrieval, {
+        "confidence_check": "confidence_check", "agent_llm": "agent_llm",
+    })
     builder.add_conditional_edges(
         "confidence_check",  # 从知识资料是否充足的判断节点出发。
         route_by_confidence,  # 根据判断结果，选择 Agent 或固定兜底。

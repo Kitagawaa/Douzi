@@ -19,7 +19,7 @@ def isolated_agent_logger():
     logger.propagate = propagate
 
 
-def test_logging_appends_chinese_once_and_ignores_other_loggers(tmp_path, monkeypatch, isolated_agent_logger):
+def test_logging_appends_chinese_once_and_ignores_other_loggers(tmp_path, monkeypatch, isolated_agent_logger, capsys):
     from app.common import logging_config
 
     destination = tmp_path / "log"
@@ -34,6 +34,8 @@ def test_logging_appends_chinese_once_and_ignores_other_loggers(tmp_path, monkey
     assert text.count("中文第一条") == text.count("中文第二条") == 1
     assert "不应混入" not in text
     assert " INFO " in text
+    console = capsys.readouterr().err
+    assert console.count("中文第一条") == console.count("中文第二条") == 1
 
 
 def test_logging_rotates_and_keeps_limited_backups(tmp_path, monkeypatch, isolated_agent_logger):

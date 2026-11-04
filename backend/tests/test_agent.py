@@ -125,7 +125,7 @@ async def test_faq_citations_match_model_evidence_and_precede_answer(monkeypatch
     async def search(question):
         hits = [first, second] if question == "运费和退货" else [second, third]
         return retrieval.RetrievalResult(hits, "matched", .9, .3, hits)
-    monkeypatch.setattr(retrieval, "search_knowledge_result", AsyncMock(side_effect=search))
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(side_effect=search))
     model = FakeModel(AIMessage(content="", tool_calls=[
         {"name": "query_faq", "args": {"keyword": "运费和退货"}, "id": "faq-1", "type": "tool_call"},
         {"name": "query_faq", "args": {"keyword": "退货和保修"}, "id": "faq-2", "type": "tool_call"},
@@ -152,7 +152,7 @@ async def test_faq_without_evidence_has_no_citations(monkeypatch, failure):
     from app.knowledge_base import retrieval
 
     search = AsyncMock(side_effect=ConnectionError() if failure else None, return_value=retrieval.RetrievalResult([], "no_hit", None, .3, []))
-    monkeypatch.setattr(retrieval, "search_knowledge_result", search)
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     model = FakeModel(AIMessage(content="", tool_calls=[
         {"name": "query_faq", "args": {"keyword": "未知问题"}, "id": "faq", "type": "tool_call"},
     ]))
