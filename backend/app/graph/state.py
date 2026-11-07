@@ -32,6 +32,9 @@ class ConversationState(TypedDict):
     user_id: str
     conversation_id: int | None
     messages: Annotated[list[BaseMessage], add_messages]
+    summary: NotRequired[str]
+    summary_upto_msg_id: NotRequired[int]
+    layer1_from_msg_id: NotRequired[int]
     resolved_query: str
     intent: Intent | None
     intent_confidence: float | None  # 本轮意图判断的把握；None 表示尚未分类。

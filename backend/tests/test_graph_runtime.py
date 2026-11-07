@@ -1,8 +1,10 @@
 import asyncio
+import json
 from contextlib import aclosing
 from unittest.mock import AsyncMock
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.db import low_confidence_repository
 from app.graph.runtime import stream_graph
@@ -192,28 +194,31 @@ def agent_log_records(caplog):
 
 
 def graph_summaries(records):
-    import json
     return [json.loads(record.getMessage().removeprefix("graph_run "))
             for record in records.records if record.name == "agent" and record.getMessage().startswith("graph_run ")]
 
 
+def graph_nodes(records):
+    return [json.loads(record.getMessage().removeprefix("graph_node "))
+            for record in records.records if record.getMessage().startswith("graph_node ")]
+
+
 @pytest.mark.anyio
 async def test_completed_nodes_are_logged_before_turn_finishes(graph_model, graph_responses, agent_log_records):
-    import json
-
     graph_responses["items"] = [{"content": '{"intent":"闲聊","confidence":0.95}'}]
     state = turn("PRIVATE_QUESTION")
     state["conversation_id"] = 1001
     async with aclosing(stream_graph(state, graph=build_graph(graph_model), config={})) as events:
         assert (await anext(events))["event"] == "delta"
-        nodes = [json.loads(record.getMessage().removeprefix("graph_node "))
-                 for record in agent_log_records.records if record.getMessage().startswith("graph_node ")]
+        nodes = [item for item in graph_nodes(agent_log_records) if "outcome" in item]
         assert [item["node"] for item in nodes] == ["coref", "classify_intent", "chitchat_reply"]
         assert all(item["conversation_id"] == 1001 for item in nodes)
         assert nodes[0]["outcome"] == "passthrough"
         assert nodes[1]["outcome"] == "闲聊"
         assert all(item["total_elapsed_ms"] >= 0 for item in nodes)
         assert "PRIVATE_" not in str(nodes)
+        inputs = [item for item in graph_nodes(agent_log_records) if item.get("phase") == "model_input"]
+        assert [item["node"] for item in inputs] == ["classify_intent"]
         assert graph_summaries(agent_log_records) == []
         assert (await anext(events))["event"] == "answer"
         assert len(graph_summaries(agent_log_records)) == 1
@@ -221,17 +226,23 @@ async def test_completed_nodes_are_logged_before_turn_finishes(graph_model, grap
 
 @pytest.mark.anyio
 async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch, graph_model, graph_responses, agent_log_records):
-    import json
-
     from test_graph_build import classified, tool_request
     from app.tools.builtin.orders import query_order
     monkeypatch.setattr(query_order, "coroutine", AsyncMock(return_value={"private": "PRIVATE_RESULT"}))
     graph_responses["items"] = [
+        {"content": "查询订单1001"},
         classified("订单"), tool_request("query_order", {"order_id": "PRIVATE_ARGUMENT"}, "PRIVATE_ID"),
         {"content": "PRIVATE_ANSWER"},
     ]
     state = turn("PRIVATE_QUESTION")
     state["conversation_id"] = 1001
+    state["summary"] = "早期聊过订单1001。"
+    state["summary_upto_msg_id"] = 2
+    state["layer1_from_msg_id"] = 4
+    state["messages"][:0] = [
+        HumanMessage("已摘要的原文", id="db-1"), AIMessage("原始答复", id="db-2"),
+        HumanMessage("之前的问题", id="db-3"), AIMessage("答" * 80, id="db-4"),
+    ]
     events = [e async for e in stream_graph(state, graph=build_graph(graph_model), config={"recursion_limit": 40})]
     assert events[-1]["event"] == "done"
     summary, = graph_summaries(agent_log_records)
@@ -246,10 +257,29 @@ async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch
     assert summary["stop_reason"] is None and summary["error_type"] is None
     assert summary["elapsed_ms"] >= 0
     assert "PRIVATE_" not in str(summary)
-    node_logs = [json.loads(record.getMessage().removeprefix("graph_node "))
-                 for record in agent_log_records.records if record.getMessage().startswith("graph_node ")]
-    assert [item["node"] for item in node_logs] == summary["nodes"]
-    assert "PRIVATE_" not in str(node_logs)
+    node_logs = graph_nodes(agent_log_records)
+    outcomes = [item for item in node_logs if "outcome" in item]
+    assert [item["node"] for item in outcomes] == summary["nodes"]
+    assert "PRIVATE_" not in str(outcomes)
+    inputs = [item for item in node_logs if item.get("phase") == "model_input"]
+    assert [item["node"] for item in inputs] == ["coref", "classify_intent", "agent_llm", "agent_llm"]
+    assert [item.get("step") for item in inputs] == [None, None, 1, 2]
+    assert [item["step"] for item in outcomes if item["node"] == "agent_llm"] == [1, 2]
+    assert [item["model_input"]["question"] for item in inputs] == [
+        "PRIVATE_QUESTION", "查询订单1001", "PRIVATE_QUESTION", "PRIVATE_QUESTION",
+    ]
+    for item, request in zip(inputs, graph_responses["requests"], strict=True):
+        logged = item["model_input"]
+        assert logged["summary"] == state["summary"]
+        assert logged["history"] == [
+            {"role": "user", "content": "之前的问题"},
+            {"role": "assistant", "content": "答" * 60 + "…（略）"},
+        ]
+        sent = "\n".join(message["content"] or "" for message in request["messages"])
+        assert all(message["content"] in sent for message in logged["history"])
+        assert logged["summary"] in sent
+        assert "已摘要的原文" not in sent
+    assert "PRIVATE_RESULT" not in str(inputs)
 
 
 @pytest.mark.anyio
@@ -262,6 +292,8 @@ async def test_graph_error_summary_keeps_progress_and_error_type(graph_model, gr
     assert summary["error_type"] == "RuntimeError"
     assert summary["nodes"] == ["coref", "classify_intent"]
     assert "PRIVATE_" not in str(summary)
+    assert any(item["node"] == "agent_llm" and item.get("phase") == "model_input"
+               for item in graph_nodes(agent_log_records))
 
 
 @pytest.mark.anyio

@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.config import settings
+from app.common.config import settings
 from app.db import knowledge_repository, session as database
 from app.db.models import KnowledgeChunk
 from app.knowledge_base.documents import Chunk, chunk_fingerprint

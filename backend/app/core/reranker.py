@@ -4,7 +4,7 @@ import math
 
 import httpx
 
-from app.config import settings
+from app.common.config import settings
 
 
 def _client() -> httpx.AsyncClient:

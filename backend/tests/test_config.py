@@ -1,4 +1,4 @@
-from app.config import Settings
+from app.common.config import Settings
 
 
 def test_settings_loads_generic_chat_configuration(monkeypatch) -> None:

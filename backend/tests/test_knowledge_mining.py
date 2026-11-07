@@ -12,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.config import settings
+from app.common.config import settings
 from app.db import session as database
 from app.db.models import Conversation, KnowledgeChunk, Message, QaExtractionStaging
 from app.knowledge_base.documents import chunk_fingerprint

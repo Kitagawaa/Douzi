@@ -19,7 +19,7 @@ from app.knowledge_base import milvus_client
 RECALL_K = 50  # 向量、BM25 每路最多召回的数量。
 FUSION_K = 50  # 融合候选数，同时作为最终返回数量的上限。
 RRF_K = 60  # RRF 排名融合的平滑参数。
-RERANK_MIN_SCORE = 0.3  # 最高精排分低于此值时，整批证据不交给模型。
+RERANK_MIN_SCORE = 0.28  # 最高精排分低于此值时，整批证据不交给模型。
 EXPANSION_TIMEOUT_SECONDS = 5  # 轻量扩词超过五秒后，使用完整问题继续检索。
 MULTI_QUERY_TIMEOUT_SECONDS = 30  # 多 Query 生成最多等待 30 秒。
 

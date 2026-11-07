@@ -10,7 +10,7 @@ from typing import Any
 
 from pymilvus import AnnSearchRequest, AsyncMilvusClient, RRFRanker, DataType, Function, FunctionType, MilvusClient
 
-from app.config import settings
+from app.common.config import settings
 
 
 COLLECTION = "knowledge"

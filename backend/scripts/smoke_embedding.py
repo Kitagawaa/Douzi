@@ -4,7 +4,7 @@ import asyncio
 
 from openai import AsyncOpenAI
 
-from app.config import settings
+from app.common.config import settings
 
 
 async def main() -> None:

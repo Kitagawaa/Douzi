@@ -7,7 +7,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.config import settings
+from app.common.config import settings
 from app.db import conversation_repository, session as database
 from app.db.models import Conversation, Message, QaExtractionStaging
 

@@ -138,12 +138,15 @@ async def stream_graph(
 
                     # 节点返回后立即记录；累计耗时从本次请求开始计算，不是节点自身耗时。
                     trace = update.get("trace") or []
-                    logger.info("graph_node %s", json.dumps({
+                    node_log = {
                         "conversation_id": state["conversation_id"],
                         "node": node,
                         "outcome": trace[-1].get("outcome") if trace else "completed",
                         "total_elapsed_ms": round((perf_counter() - started) * 1000),
-                    }, ensure_ascii=False))
+                    }
+                    if node == "agent_llm" and "agent_steps" in update:
+                        node_log["step"] = update["agent_steps"]
+                    logger.info("graph_node %s", json.dumps(node_log, ensure_ascii=False))
 
                     # 最终答复被长度限制截断时，前端可能已收到部分文字，不能再当作成功答复收尾。
                     if node == "agent_llm" and update.get("agent_stop_reason") == "output_limit":

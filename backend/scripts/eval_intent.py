@@ -10,7 +10,7 @@ from time import perf_counter
 
 from langchain_core.messages import HumanMessage, AIMessage
 
-from app.config import settings
+from app.common.config import settings
 from app.core.llm import get_chat_model
 from app.graph.nodes.coref import coref
 from app.graph.nodes.classify_intent import INTENT_CLASSIFY_PROMPT, classify_intent

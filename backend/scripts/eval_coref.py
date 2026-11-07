@@ -8,7 +8,7 @@ from time import perf_counter
 
 from langchain_core.messages import HumanMessage, AIMessage
 
-from app.config import settings
+from app.common.config import settings
 from app.core.llm import get_chat_model
 from app.graph.nodes.coref import COREF_PROMPT, coref
 from app.graph.state import initial_turn_state

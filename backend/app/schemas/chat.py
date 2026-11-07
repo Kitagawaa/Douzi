@@ -20,6 +20,17 @@ class ResumeRequest(BaseModel):
     order_id: str = Field(min_length=1)
 
 
+class ConversationPreview(BaseModel):
+    id: int
+    preview: str | None
+
+
+class ConversationMessage(BaseModel):
+    id: int
+    role: Literal["user", "assistant"]
+    content: str
+
+
 class CreateTicketRequest(BaseModel):
     """用户确认提交的工单表单。"""
 

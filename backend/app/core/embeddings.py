@@ -4,7 +4,7 @@ import math
 
 from openai import AsyncOpenAI
 
-from app.config import settings
+from app.common.config import settings
 
 
 _CLIENT: AsyncOpenAI | None = None

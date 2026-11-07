@@ -1,6 +1,6 @@
 # Query 改写与检索接入
 
-> 历史方案归档（2026-11-02）：旧 `query_rewrite.py`、FAQ 改写开关、旧评测脚本及专用测试已退役。消息指代补全集中到 `graph/nodes/coref.py`；检索扩写留给意图后的节点。下文为原计划与历史结果，不代表当前在线实现。当前设计见[第六章设计](第六章意图识别与对话管理设计.md)。
+> 历史方案归档（2026-11-02）：旧 `query_rewrite.py`、FAQ 改写开关、旧评测脚本及专用测试已退役。消息指代补全集中到 `graph/nodes/coref.py`；检索扩写留给意图后的节点。下文为原计划与历史结果，不代表当前在线实现。当前设计见[意图识别与对话管理设计](意图识别与对话管理设计.md)。
 
 状态：待实现。
 
@@ -69,7 +69,7 @@ query_faq 收到问题原话
 |---|---|
 | `backend/app/core/query_rewrite.py` | 结构化改写、输出清理、明显异常检查、超时及回退 |
 | `backend/app/core/query_rewrite.py` 内的 `PROMPT` | 与改写实现放在同一个文件，便于阅读和调整 |
-| `backend/app/config.py` | 增加改写开关和单次超时配置，便于对照验证和回退 |
+| `backend/app/common/config.py` | 增加改写开关和单次超时配置，便于对照验证和回退 |
 | `backend/app/tools/builtin/knowledge.py` | 检索前调用一次改写，向检索传入标准问题和 BM25 文本 |
 | `backend/app/knowledge_base/retrieval.py` | 增加可选 `bm25_text`，贯穿单路与混合召回；默认与问题相同 |
 | `backend/app/knowledge_base/milvus_client.py` | 继续使用原文文本调用 sparse 路径，不在客户端追加扩展词 |
@@ -128,7 +128,7 @@ async def rewrite(question: str) -> QueryRewriteResult:
 4. 校验能识别的型号、阿拉伯数字是否被改动、新增或丢失；出现明确异常时整份回退。单位、否定、起算点等语义保留通过标注样例验证，不把字面校验包装成完整语义审查。
 5. 超时、结构错误或明确异常统一记录异常类型，返回原话和空扩展词。取消请求时继续传播取消信号。
 
-在 `backend/app/config.py` 增加：
+在 `backend/app/common/config.py` 增加：
 
 ```python
 query_rewrite_enabled: bool = False

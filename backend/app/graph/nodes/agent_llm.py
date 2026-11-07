@@ -5,17 +5,14 @@ from contextlib import aclosing
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, message_chunk_to_message
-from langchain_core.messages.utils import count_tokens_approximately
 
-from app.core.memory import trim_history
+from app.common.config import MAX_AGENT_STEPS, MAX_AGENT_TOKENS, MAX_MODEL_OUTPUT_TOKENS, settings
+from app.common.logging_config import log_model_input
+from app.core.memory import count_tokens, history_for_model
 from app.graph.routing import route_by_intent
 from app.graph.state import ConversationState
 from app.tools.registry import get_all_tools, get_tool_spec
 
-
-MAX_AGENT_STEPS = 6  # 本轮 Agent 模型调用上限，包含最终答复。
-MAX_AGENT_TOKENS = 12000  # 本轮 Agent 累计输入、输出用量。
-MAX_MODEL_OUTPUT_TOKENS = 1024  # 每次模型调用的输出上限。
 
 # 本节点使用的完整系统提示词，角色、工具规则和执行要求集中在这里维护。
 AGENT_SYSTEM_PROMPT = """你是电商平台的豆子客服。
@@ -79,12 +76,13 @@ async def agent_llm(
 ) -> dict:
     """每次执行调用一次模型；图根据返回消息决定查工具、结束或超限收尾。"""
     # 1. 带上对话、知识资料和工具；仅退款／售后路径提供工单入口工具。
-    messages, citations, route = prepare_agent_context(state)
+    route = route_by_intent(state)
     tools = [
         tool for tool in get_all_tools()
         if get_tool_spec(tool.name).permission == "read"
         and (tool.name != "create_ticket" or route == "refund_flow")
     ]
+    messages, citations, route, model_input = prepare_agent_context(state, tools=tools)
     output_limit = request_output_limit(state, messages, tools=tools)
     stop_reason = None
     if state["agent_steps"] >= MAX_AGENT_STEPS:
@@ -102,6 +100,7 @@ async def agent_llm(
     # 2. runtime 同时接收普通文字并展示；这里合并片段，保留完整的文字和工具申请。
     combined_chunk = None
     latest_usage = None
+    log_model_input(state["conversation_id"], "agent_llm", step=state["agent_steps"] + 1, **model_input)
     async with aclosing(model.bind_tools(tools).astream(
         messages, max_completion_tokens=output_limit,
     )) as chunks:
@@ -153,8 +152,8 @@ async def agent_llm(
     }
 
 
-def prepare_agent_context(state: ConversationState):
-    """准备系统指令、知识资料和历史消息，返回 (messages, citations, route)。"""
+def prepare_agent_context(state: ConversationState, *, tools=None):
+    """准备模型消息、引用、路由和日志所需的实际输入。"""
     route = route_by_intent(state)
     if route not in ("knowledge", "business", "refund_flow"):
         raise ValueError("Agent 只接受知识或业务路径。")
@@ -199,20 +198,28 @@ def prepare_agent_context(state: ConversationState):
         index for index in range(len(state["messages"]) - 1, -1, -1)
         if isinstance(state["messages"][index], HumanMessage)
     )
-    history = [
-        message for message in state["messages"][:current_start]
-        if isinstance(message, (HumanMessage, AIMessage))
-        and not (isinstance(message, AIMessage) and (message.tool_calls or message.invalid_tool_calls))
-    ]
-    messages.extend(trim_history(history))
-    messages.extend(state["messages"][current_start:])
-    return messages, citations, route
+    history_position = len(messages)
+    current_message = state["messages"][current_start]
+    messages.append(current_message)
+    summary = state.get("summary")
+    if summary:
+        messages.append(HumanMessage(f"历史摘要（仅作背景）：{summary}"))
+    messages.extend(state["messages"][current_start + 1:])
+    history = []
+    if current_start:
+        # 先给本轮问题、证据、工具过程和回复留空间，再带上装得下的历史。
+        remaining = min(settings.model_context_window, MAX_AGENT_TOKENS - state["tokens_used"])
+        history_limit = remaining - MAX_MODEL_OUTPUT_TOKENS - count_tokens(messages, tools=tools)
+        history = history_for_model(state, current_start, max_tokens=history_limit)
+        messages[history_position:history_position] = history
+    model_input = {"question": current_message.text, "summary": summary, "history": history}
+    return messages, citations, route, model_input
 
 
 def request_output_limit(state, messages, *, tools=None):
     """扣除本次输入，计算本次输出上限；小于 1 时调用方停止请求。"""
-    remaining = MAX_AGENT_TOKENS - state["tokens_used"]
-    input_tokens = count_tokens_approximately(messages, tools=tools)
+    remaining = min(settings.model_context_window, MAX_AGENT_TOKENS - state["tokens_used"])
+    input_tokens = count_tokens(messages, tools=tools)
     available_output = remaining - input_tokens
     return min(MAX_MODEL_OUTPUT_TOKENS, available_output)
 
@@ -222,8 +229,8 @@ def usage_update(state, reply, messages, *, tools=None):
     estimated = reply.usage_metadata is None
     if estimated:
         used_tokens = (
-            count_tokens_approximately(messages, tools=tools)
-            + count_tokens_approximately([reply])
+            count_tokens(messages, tools=tools)
+            + count_tokens([reply])
         )
     else:
         used_tokens = reply.usage_metadata["total_tokens"]

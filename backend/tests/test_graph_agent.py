@@ -132,8 +132,32 @@ async def test_budget_prevents_model_request(graph_model, graph_responses, field
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("tokens_used,can_answer", [(6000, True), (10_000, False)])
+async def test_agent_trims_old_history_when_remaining_usage_is_tight(
+    graph_model, graph_responses, tokens_used, can_answer,
+):
+    state = agent_state()
+    state["tokens_used"] = tokens_used
+    state["messages"][:0] = [HumanMessage("earlier order " * 500), AIMessage("旧答复")]
+    graph_responses["items"] = [{"content": "订单已签收。"}]
+
+    update = await agent_llm(state, model=graph_model)
+
+    if not can_answer:
+        # 统一口径后，剩余 2000 token 连系统提示和工具定义都装不下。
+        assert update["agent_stop_reason"] == "token_limit"
+        assert graph_responses["requests"] == []
+        return
+
+    assert update["answer"] == "订单已签收。"
+    request, = graph_responses["requests"]
+    assert "earlier order" not in json.dumps(request["messages"], ensure_ascii=False)
+    assert request["messages"][-1]["content"] == "查订单1001"
+
+
+@pytest.mark.anyio
 async def test_output_cap_uses_remaining_budget(monkeypatch, graph_model, graph_responses):
-    monkeypatch.setattr(agent_module, "count_tokens_approximately", lambda *args, **kwargs: 100)
+    monkeypatch.setattr(agent_module, "count_tokens", lambda *args, **kwargs: 100)
     monkeypatch.setattr(agent_module, "MAX_MODEL_OUTPUT_TOKENS", 40)
     state = agent_state()
     state["tokens_used"] = 11870
@@ -159,7 +183,7 @@ async def test_last_model_step_accepts_final_answer_but_stops_new_tools(graph_mo
 
 @pytest.mark.anyio
 async def test_actual_usage_stops_next_tool_when_it_exceeds_estimate(monkeypatch, graph_model, graph_responses):
-    monkeypatch.setattr(agent_module, "count_tokens_approximately", lambda *args, **kwargs: 10)
+    monkeypatch.setattr(agent_module, "count_tokens", lambda *args, **kwargs: 10)
     monkeypatch.setattr(agent_module, "MAX_MODEL_OUTPUT_TOKENS", 20)
     state = agent_state()
     state["tokens_used"] = 11900

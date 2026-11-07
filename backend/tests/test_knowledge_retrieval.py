@@ -148,10 +148,6 @@ async def test_unknown_strategy_is_rejected():
         await retrieval.search_knowledge('问题', strategy='invalid')
 
 
-def test_default_rerank_threshold_is_point_three():
-    assert retrieval.RERANK_MIN_SCORE == .3
-
-
 @pytest.mark.anyio
 @pytest.mark.parametrize('strategy', ['vector', 'bm25', 'hybrid', 'hybrid_rerank'])
 async def test_expanded_text_is_only_used_for_sparse_search(monkeypatch, strategy):
@@ -205,10 +201,9 @@ async def test_blank_bm25_text_is_rejected_before_embedding(monkeypatch):
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('score,status', [(.29, 'low_score'), (.30, 'matched'), (.31, 'matched')])
+@pytest.mark.parametrize('score,status', [(.27, 'low_score'), (.28, 'matched'), (.2873, 'matched')])
 async def test_result_keeps_pre_gate_snapshot_and_actual_threshold(monkeypatch, score, status):
     from app.core import reranker
-    monkeypatch.setattr(retrieval, 'RERANK_MIN_SCORE', .3)
     recall = AsyncMock(return_value=[
         {'id': 1, 'score': .02, 'category': '分类', 'questions': '问题', 'answer': '原文'},
     ])
@@ -218,7 +213,7 @@ async def test_result_keeps_pre_gate_snapshot_and_actual_threshold(monkeypatch, 
     result = await retrieval.search_knowledge_result(' 问题 ', top_k=1, bm25_text='问题 关键词')
     assert result.status == status
     assert result.top_score == score
-    assert result.threshold == .3
+    assert result.threshold == .28
     assert result.retrieved_chunks == [
         {'id': 1, 'score': score, 'score_type': 'RERANK', 'rrf_score': .02,
          'category': '分类', 'questions': '问题', 'answer': '原文'},
@@ -538,7 +533,7 @@ async def test_multi_query_search_failures_propagate(monkeypatch, graph_model, g
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('score,status', [(None, 'no_hit'), (.29, 'low_score'), (.30, 'matched')])
+@pytest.mark.parametrize('score,status', [(None, 'no_hit'), (.27, 'low_score'), (.28, 'matched')])
 async def test_multi_query_uses_common_evidence_gate(monkeypatch, graph_model, graph_responses, score, status):
     from app.core import reranker
     graph_responses['items'] = [{'content': '{"queries":["维修条件","维修流程","维修费用"]}'}]

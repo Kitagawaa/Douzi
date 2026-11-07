@@ -8,7 +8,7 @@ from time import perf_counter
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.config import settings
+from app.common.config import settings
 from app.core.llm import get_chat_model
 from app.core.memory import trim_history
 from app.graph.nodes.agent_llm import AGENT_SYSTEM_PROMPT

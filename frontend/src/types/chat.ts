@@ -1,5 +1,10 @@
 export type ChatRole = 'user' | 'assistant'
 
+export interface ConversationPreview {
+  id: number
+  preview: string | null
+}
+
 export interface ChatTool {
   name: string
   label: string

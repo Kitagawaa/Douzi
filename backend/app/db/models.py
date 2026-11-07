@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
     func,
     false,
     text,
@@ -41,6 +42,12 @@ class Conversation(Base):
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="进行中"
     )
+    summary: Mapped[str | None] = mapped_column(
+        Text, comment="最近几段摘要拼接后的文本，供本轮模型输入使用")
+    summary_upto_msg_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="摘要覆盖的最后一条消息ID，此ID及之前的消息已进入摘要")
+    layer1_from_msg_id: Mapped[int | None] = mapped_column(
+        BigInteger, comment="最近层的前置边界，此ID之后保留原文，摘要边界之后至此ID为中间层")
     # 创建时间
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -52,6 +59,29 @@ class Conversation(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class ConversationSummary(Base):
+    """一批原始对话生成的一段摘要，保存后不重写。"""
+
+    __tablename__ = "conversation_summaries"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq", name="uk_conv_seq"),
+        Index("idx_conv_upto", "conversation_id", "upto_msg_id"),
+        {"comment": "会话分段摘要，每段独立保存，不合并重写旧段"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("conversations.id"), comment="所属会话")
+    seq: Mapped[int] = mapped_column(comment="该会话的摘要段号，从1开始")
+    from_msg_id: Mapped[int] = mapped_column(
+        BigInteger, comment="本段覆盖的第一条消息ID，包含此消息")
+    upto_msg_id: Mapped[int] = mapped_column(
+        BigInteger, comment="本段覆盖的最后一条消息ID，包含此消息")
+    content: Mapped[str] = mapped_column(Text, comment="本段摘要正文")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), comment="摘要创建时间")
 
 
 class Message(Base):

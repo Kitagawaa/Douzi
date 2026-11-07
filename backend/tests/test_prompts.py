@@ -17,7 +17,7 @@ def test_customer_service_prompt_expands_history_messages() -> None:
         message=history[-1].content, history=history[:-1],
     )
     state["intent"] = "订单"
-    messages, _, _ = prepare_agent_context(state)
+    messages, _, _, _ = prepare_agent_context(state)
 
     assert isinstance(messages[0], SystemMessage)
     assert "豆子客服" in messages[0].content

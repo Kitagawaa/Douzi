@@ -1,4 +1,23 @@
-import type { ChatRequest, ChatStreamEvent, CreateTicketRequest, ResumeRequest, TicketResult } from '../types/chat'
+import type { ChatMessage, ChatRequest, ChatRole, ChatStreamEvent, ConversationPreview, CreateTicketRequest, ResumeRequest, TicketResult } from '../types/chat'
+
+export async function listConversations(userId: string, signal?: AbortSignal): Promise<ConversationPreview[]> {
+  const query = new URLSearchParams({ user_id: userId })
+  const response = await fetch(`/api/conversations?${query}`, { signal })
+  if (!response.ok) throw new Error('会话列表加载失败。')
+  return response.json() as Promise<ConversationPreview[]>
+}
+
+export async function readConversation(
+  userId: string, conversationId: number, signal?: AbortSignal,
+): Promise<ChatMessage[]> {
+  const query = new URLSearchParams({ user_id: userId })
+  const response = await fetch(`/api/conversations/${conversationId}/messages?${query}`, { signal })
+  if (!response.ok) throw new Error('历史消息加载失败，请重试。')
+  const rows = await response.json() as { id: number; role: ChatRole; content: string }[]
+  return rows.map(({ id, role, content }) => ({
+    id: `db-${id}`, role, content, conversationId, isComplete: role === 'assistant',
+  }))
+}
 
 function readFrame(frame: string): { event: string; data: string } {
   let event = 'message'

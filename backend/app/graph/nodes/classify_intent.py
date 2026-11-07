@@ -4,11 +4,12 @@
 """
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.memory import trim_history
+from app.common.logging_config import log_model_input
+from app.core.memory import history_for_model
 from app.graph.state import ConversationState, Intent
 
 
@@ -70,24 +71,18 @@ async def classify_intent(state: ConversationState, *, model: BaseChatModel) -> 
     if not question.strip():
         raise ValueError("请先准备本轮问题。")
 
-    # 当前问题单独发送，历史去掉末条以免重复；仅保留正常对话文本。
-    history = [
-        message for message in state["messages"][:-1]
-        if isinstance(message, (HumanMessage, AIMessage))
-        and isinstance(message.content, str) and message.content.strip()
-        and not (
-            isinstance(message, AIMessage)
-            and (message.tool_calls or message.invalid_tool_calls)
-        )
-    ]
+    # 当前问题单独发送，历史里带上裁剪后的正文和摘要。
+    history = history_for_model(state, -1, max_messages=6)
+    summary = state.get("summary")
+    model_history = [HumanMessage(f"历史摘要（仅作背景）：{summary}"), *history] if summary else history
     # 将当前问题和历史交给模型分类，按上面的结构校验 JSON 结果。
     classifier = INTENT_CLASSIFY_PROMPT | model.with_structured_output(
         # 根据 IntentClassification 生成 JSON Schema
         IntentClassification, method="json_schema", stream=False,
     )
+    log_model_input(state["conversation_id"], "classify_intent", question=question, summary=summary, history=history)
     result = await classifier.ainvoke({
-        # 最多取 6 条历史，再按现有 2000 token 预算裁剪。
-        "history": trim_history(history[-6:], max_tokens=2000),
+        "history": model_history,
         "question": question,
     })
     # 保存本轮类别和置信度；路由按类别分流，置信度暂用于观察和日志。

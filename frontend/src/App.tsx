@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 
-import { streamChat, streamResume } from './api/chat'
+import { listConversations, readConversation, streamChat, streamResume } from './api/chat'
 import { applyChatEvent } from './api/chat-message'
 import {
   clearConversationId,
@@ -17,7 +17,7 @@ import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
-import type { ChatAction, ChatMessage, Citation, MockOrder, OrderInterrupt, TicketDraft } from './types/chat'
+import type { ChatAction, ChatMessage, Citation, ConversationPreview, MockOrder, OrderInterrupt, TicketDraft } from './types/chat'
 
 
 function ServiceIcon() {
@@ -53,10 +53,13 @@ function App() {
   const [pendingOrder, setPendingOrder] = useState<{ interrupt: OrderInterrupt; messageId: string } | null>(null)
   const [orderError, setOrderError] = useState('')
   const [ticketForm, setTicketForm] = useState<{ messageId: string; conversationId: number; draft: TicketDraft } | null>(null)
+  const [conversationId, setConversationId] = useState(() => getConversationId(localStorage))
+  const [conversations, setConversations] = useState<ConversationPreview[]>([])
+  const [isLoadingHistory, setIsLoadingHistory] = useState(conversationId !== null)
+  const [historyError, setHistoryError] = useState('')
   // 防止连续点击重复发送消息或提交选单。
   const requestBusy = useRef(false)
   const messageListRef = useRef<HTMLDivElement>(null)
-  const conversationId = useRef(getConversationId(localStorage))
 
   useEffect(() => {
     const handlePopState = () => setPage(pageFromPath(window.location.pathname))
@@ -69,6 +72,35 @@ function App() {
     if (messageList) messageList.scrollTop = messageList.scrollHeight
   }, [messages, page])
 
+  useEffect(() => {
+    const savedId = getConversationId(localStorage)
+    if (savedId === null) return
+    const controller = new AbortController()
+    requestBusy.current = true
+    void readConversation(USER_ID, savedId, controller.signal).then((history) => {
+      if (!controller.signal.aborted && history.length) setMessages(history)
+    }).catch(() => {
+      if (controller.signal.aborted) return
+      clearConversationId(localStorage)
+      setConversationId(null)
+      setHistoryError('历史消息加载失败，请从会话列表重试。')
+    }).finally(() => {
+      if (controller.signal.aborted) return
+      requestBusy.current = false
+      setIsLoadingHistory(false)
+    })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (page !== 'chat' || isSending) return
+    const controller = new AbortController()
+    void listConversations(USER_ID, controller.signal).then((items) => {
+      if (!controller.signal.aborted) setConversations(items)
+    }).catch(() => { /* 列表暂不可用时，聊天仍可继续。 */ })
+    return () => controller.abort()
+  }, [page, isSending])
+
   function handleNavigate(nextPage: Page) {
     if (nextPage === page) return
     const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'knowledge-mining' ? '/kb/mining' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : '/'
@@ -77,16 +109,36 @@ function App() {
     setPage(nextPage)
   }
 
-  function handleNewConversation() {
-    if (requestBusy.current) return
+  function showConversation(id: number | null, history: ChatMessage[]) {
     setPendingOrder(null)
     setOrderError('')
     setTicketForm(null)
     setSelectedCitation(null)
-    clearConversationId(localStorage)
-    conversationId.current = null
-    setMessages([WELCOME_MESSAGE])
+    setHistoryError('')
+    if (id === null) clearConversationId(localStorage)
+    else saveConversationId(localStorage, id)
+    setConversationId(id)
+    setMessages(history.length ? history : [WELCOME_MESSAGE])
     setInput('')
+  }
+
+  function handleNewConversation() {
+    if (!requestBusy.current) showConversation(null, [])
+  }
+
+  async function handleSelectConversation(id: number) {
+    if (requestBusy.current || pendingOrder || id === conversationId) return
+    requestBusy.current = true
+    setIsLoadingHistory(true)
+    setHistoryError('')
+    try {
+      showConversation(id, await readConversation(USER_ID, id))
+    } catch {
+      setHistoryError('历史消息加载失败，请重试。')
+    } finally {
+      requestBusy.current = false
+      setIsLoadingHistory(false)
+    }
   }
 
   function handleFeedback(messageId: string, feedback: 'up' | 'down') {
@@ -103,7 +155,7 @@ function App() {
     const target = messages.find((message) => message.id === messageId)
     if (!target?.isComplete || target.isError || target.completedActions?.includes(action.type)) return
     if (action.type === 'create_ticket') {
-      const savedId = target.conversationId ?? conversationId.current
+      const savedId = target.conversationId ?? conversationId
       if (savedId !== null) setTicketForm({
         messageId, conversationId: savedId, draft: action.draft ?? {},
       })
@@ -130,11 +182,13 @@ function App() {
     if (!message || requestBusy.current || pendingOrder) return
     requestBusy.current = true
     setOrderError('')
+    setHistoryError('')
 
+    const userMessageId = crypto.randomUUID()
     const assistantMessageId = crypto.randomUUID()
     setMessages((current) => [
       ...current,
-      { id: crypto.randomUUID(), role: 'user', content: message },
+      { id: userMessageId, role: 'user', content: message },
       { id: assistantMessageId, role: 'assistant', content: '' },
     ])
     setInput('')
@@ -144,12 +198,16 @@ function App() {
       await streamChat(
         {
           user_id: USER_ID,
-          conversation_id: conversationId.current,
+          conversation_id: conversationId,
           message,
         },
         (event) => {
           if (event.event === 'conversation') {
-            conversationId.current = event.conversation_id
+            // 会话超时后后端会新开一条，界面也只保留新会话的这一轮。
+            if (conversationId !== null && conversationId !== event.conversation_id) {
+              setMessages((current) => current.filter((item) => item.id === userMessageId || item.id === assistantMessageId))
+            }
+            setConversationId(event.conversation_id)
             saveConversationId(localStorage, event.conversation_id)
           }
           if (event.event === 'interrupt') {
@@ -181,11 +239,11 @@ function App() {
   }
 
   async function handleSelectOrder(order: MockOrder) {
-    if (requestBusy.current || !pendingOrder || conversationId.current === null) return
+    if (requestBusy.current || !pendingOrder || conversationId === null) return
     requestBusy.current = true
     setIsSending(true)
     setOrderError('')
-    const savedId = conversationId.current
+    const savedId = conversationId
     const selection = pendingOrder
     const assistantMessageId = crypto.randomUUID()
     let accepted = false
@@ -220,23 +278,43 @@ function App() {
     }
   }
 
+  const chatBusy = isSending || isLoadingHistory
+
   return (
     <main className="chat-page">
       <div className={`page-workspace${page !== 'chat' ? ' page-workspace--knowledge' : ''}`}>
       <PageNavigation page={page} onNavigate={handleNavigate} />
-      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'knowledge-mining' ? <KnowledgeMiningPage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : <section className="chat-panel">
+      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'knowledge-mining' ? <KnowledgeMiningPage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : <div className="chat-workspace">
+        <aside className="conversation-sidebar" aria-label="历史会话">
+          <h2>历史会话</h2>
+          <div className="conversation-list">
+            {conversations.length === 0 && <p>暂无会话</p>}
+            {conversations.map(({ id, preview }) => (
+              <button key={id} type="button" className="conversation-item"
+                aria-current={conversationId === id ? 'true' : undefined}
+                disabled={chatBusy || !!pendingOrder}
+                title={preview || '新对话'}
+                onClick={() => void handleSelectConversation(id)}>
+                {preview || '新对话'}
+              </button>
+            ))}
+          </div>
+        </aside>
+        <section className="chat-panel">
         <header className="chat-header">
           <div className="service-mark"><ServiceIcon /></div>
           <div>
             <h1>豆子客服</h1>
           </div>
-          <button className="new-conversation" type="button" onClick={handleNewConversation} disabled={isSending}>
+          <button className="new-conversation" type="button" onClick={handleNewConversation} disabled={chatBusy}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             新对话
           </button>
         </header>
 
         <div className="message-list" ref={messageListRef} aria-live="polite">
+          {isLoadingHistory && <p className="history-notice" role="status">正在加载历史消息…</p>}
+          {historyError && <p className="history-notice" role="alert">{historyError}</p>}
           {messages.map((message) => (
             <article
               className={`message message--${message.role}${message.isError ? ' message--error' : ''}`}
@@ -267,7 +345,7 @@ function App() {
                       <button
                         key={action.type}
                         type="button"
-                        disabled={isSending || message.completedActions?.includes(action.type)}
+                        disabled={chatBusy || message.completedActions?.includes(action.type)}
                         onClick={() => handleAction(message.id, action)}
                       >
                         {action.type === 'transfer_human' ? '转人工' : action.draft?.ticket_type === '退款' ? '申请退货退款' : '建工单'}
@@ -290,7 +368,7 @@ function App() {
             rows={1}
             value={input}
             placeholder={pendingOrder ? '请先选择订单，或点击“新对话”重新开始' : '输入你的问题…'}
-            disabled={isSending || !!pendingOrder}
+            disabled={chatBusy || !!pendingOrder}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -299,14 +377,15 @@ function App() {
               }
             }}
           />
-          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={isSending || !!pendingOrder || !input.trim()}>
+          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={chatBusy || !!pendingOrder || !input.trim()}>
             {isSending ? <span className="sending-indicator">···</span> :
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>}
           </button>
         </form>
         <p className="composer-hint">Enter 发送 · Shift + Enter 换行</p>
         </div>
-      </section>}
+        </section>
+      </div>}
       </div>
       {ticketForm && <TicketDialog draft={ticketForm.draft} userId={USER_ID} conversationId={ticketForm.conversationId}
         onClose={() => setTicketForm(null)} onCreated={(ticket) => {

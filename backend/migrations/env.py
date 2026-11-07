@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
-from app.config import settings
+from app.common.config import settings
 from app.db.base import Base
 import app.db.models  # 导入模型，将业务表和知识库表注册到 Base.metadata。
 

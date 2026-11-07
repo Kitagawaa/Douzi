@@ -11,7 +11,8 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 
-from app.core.memory import trim_history
+from app.common.logging_config import log_model_input
+from app.core.memory import history_for_model
 from app.graph.state import ConversationState
 
 
@@ -60,22 +61,16 @@ async def coref(state: ConversationState, *, model: BaseChatModel) -> dict:
         raise ValueError("最后一条消息必须是非空的用户文本。")
     question = message.content
 
-    # 2. 从本轮消息之前的对话中，筛出用户和客服正文，供模型理解“它”“这个”等指代。
-    # 工具申请、工具结果和系统消息不参与；最多保留六条，再按 2000 token 预算裁剪。
-    history = [
-        item for item in messages[:-1]
-        if isinstance(item, (HumanMessage, AIMessage))
-        and isinstance(item.content, str) and item.content.strip()
-        and not (isinstance(item, AIMessage) and (item.tool_calls or item.invalid_tool_calls))
-    ]
-    history = trim_history(history[-6:], max_tokens=2000)
+    # 2. 整理历史正文和已保存的摘要，供模型理解“它”“这个”等指代。
+    history = history_for_model(state, -1, max_messages=6)
+    summary = state.get("summary")
 
     # 3. 先准备原话作为默认结果，无历史或补全失败时都可继续使用。
     # trace 记录本节点的处理结果：passthrough 原样保留、rewrite 已补全、fallback 失败回退。
     trace = {"node": "coref", "outcome": "passthrough"}
     update = {"resolved_query": question, "trace": [*state["trace"], trace]}
     # 没有上下文可用于补全，直接把原话交给后续意图识别。
-    if not history:
+    if not history and not summary:
         return update
 
     try:
@@ -86,6 +81,9 @@ async def coref(state: ConversationState, *, model: BaseChatModel) -> dict:
             f"{'用户' if isinstance(item, HumanMessage) else '客服'}：{item.content}"
             for item in history
         )
+        if summary:
+            history_text = f"历史摘要（仅作背景）：{summary}\n{history_text}"
+        log_model_input(state["conversation_id"], "coref", question=question, summary=summary, history=history)
         reply = await asyncio.wait_for(
             rewriter.ainvoke({"history": history_text, "question": question}),
             timeout=COREF_TIMEOUT_SECONDS,

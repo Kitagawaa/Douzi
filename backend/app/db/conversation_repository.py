@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 
-from sqlalchemy import select
+from sqlalchemy import JSON, func, or_, select, update
 
-from app.db.models import Conversation, Message, Ticket
+from app.db.models import Conversation, ConversationSummary, Message, Ticket
 from app.db.session import get_session
 
 
@@ -100,6 +100,110 @@ async def list_messages(conversation_id: int) -> list[Message]:
     async with get_session() as session:
         result = await session.scalars(statement)
         return list(result)
+
+
+async def list_conversation_previews(user_id: str) -> list[dict]:
+    """按最近活动列出用户的会话，并取首条用户消息作为预览。"""
+    preview = (
+        select(func.substr(Message.content, 1, 50))
+        .where(Message.conversation_id == Conversation.id, Message.role == "user")
+        .order_by(Message.id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    statement = (
+        select(Conversation.id, preview.label("preview"))
+        .where(Conversation.user_id == user_id)
+        .order_by(Conversation.updated_at.desc(), Conversation.id.desc())
+    )
+    async with get_session() as session:
+        return [dict(row) for row in (await session.execute(statement)).mappings()]
+
+
+async def list_visible_messages(conversation_id: int) -> list[dict]:
+    """按原顺序返回用户消息和客服最终答复。"""
+    statement = (
+        select(Message.id, Message.role, Message.content)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role.in_(("user", "assistant")),
+            Message.content != "",
+            or_(Message.tool_calls.is_(None), Message.tool_calls == JSON.NULL, Message.tool_calls == []),
+        )
+        .order_by(Message.id)
+    )
+    async with get_session() as session:
+        return [dict(row) for row in (await session.execute(statement)).mappings()]
+
+
+async def update_layer1_from(conversation_id: int, msg_id: int) -> None:
+    """推进最近层的前置边界，不修改原始消息和用户活动时间。"""
+    async with get_session() as session:
+        conversation = await session.get(Conversation, conversation_id, with_for_update=True)
+        if conversation is None:
+            raise ValueError(f"会话不存在：{conversation_id}")
+        if msg_id < max(conversation.layer1_from_msg_id or 0, conversation.summary_upto_msg_id or 0):
+            raise ValueError("分层边界不能后退。")
+        await session.execute(update(Conversation).where(Conversation.id == conversation_id).values(
+            layer1_from_msg_id=msg_id, updated_at=conversation.updated_at,
+        ))
+
+
+async def list_summary_segments(
+    conversation_id: int, limit: int | None = None,
+) -> list[ConversationSummary]:
+    """读取全部或最近几段摘要，按段号从早到晚返回。"""
+    statement = select(ConversationSummary).where(
+        ConversationSummary.conversation_id == conversation_id,
+    ).order_by(ConversationSummary.seq.desc())
+    if limit is not None:
+        if limit < 1:
+            raise ValueError("摘要段数必须为正整数。")
+        statement = statement.limit(limit)
+    async with get_session() as session:
+        rows = list(await session.scalars(statement))
+        return rows[::-1]
+
+
+async def append_summary_segment(
+    conversation_id: int, from_msg_id: int, upto_msg_id: int, content: str,
+    *, inject_segments: int = 3,
+) -> int:
+    """追加一段摘要，同一事务内更新近期摘要文本和覆盖边界，返回段号。"""
+    if from_msg_id < 1 or upto_msg_id < from_msg_id:
+        raise ValueError("摘要消息范围无效。")
+    if not content.strip():
+        raise ValueError("摘要正文不能为空。")
+    if inject_segments < 1:
+        raise ValueError("摘要段数必须为正整数。")
+
+    async with get_session() as session:
+        # 同一会话串行分配段号，取锁后再判断范围是否已被其他任务保存。
+        conversation = await session.get(Conversation, conversation_id, with_for_update=True)
+        if conversation is None:
+            raise ValueError(f"会话不存在：{conversation_id}")
+        if from_msg_id <= (conversation.summary_upto_msg_id or 0):
+            raise ValueError("摘要范围与已保存历史重叠。")
+        if upto_msg_id > (conversation.layer1_from_msg_id or 0):
+            raise ValueError("摘要范围超出中间层。")
+        latest_seq = await session.scalar(select(ConversationSummary.seq).where(
+            ConversationSummary.conversation_id == conversation_id,
+        ).order_by(ConversationSummary.seq.desc()).limit(1))
+        seq = (latest_seq or 0) + 1
+        session.add(ConversationSummary(
+            conversation_id=conversation_id, seq=seq,
+            from_msg_id=from_msg_id, upto_msg_id=upto_msg_id, content=content,
+        ))
+        await session.flush()
+        recent = list(await session.scalars(select(ConversationSummary.content).where(
+            ConversationSummary.conversation_id == conversation_id,
+        ).order_by(ConversationSummary.seq.desc()).limit(inject_segments)))
+        # 后台整理不算用户活动，也不覆盖期间已经推进的最近层边界。
+        await session.execute(update(Conversation).where(Conversation.id == conversation_id).values(
+            summary="\n".join(reversed(recent)), summary_upto_msg_id=upto_msg_id,
+            updated_at=conversation.updated_at,
+        ))
+    return seq
 
 
 async def list_conversation_page(

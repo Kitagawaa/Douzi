@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from app.config import settings
+from app.common.config import settings
 from app.core import embeddings
 from app.knowledge_base import retrieval
 from scripts.validate_rag_questions import DATASET, validate, check_knowledge

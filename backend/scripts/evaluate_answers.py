@@ -8,7 +8,7 @@ from pathlib import Path
 
 from langchain_openai import ChatOpenAI
 
-from app.config import settings
+from app.common.config import settings
 from app.core import embeddings
 from app.knowledge_base import retrieval
 from app.tools.builtin.knowledge import query_faq

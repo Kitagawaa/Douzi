@@ -15,6 +15,7 @@ from app.services.chat import stream_chat
 from app.services import chat as chat_service
 from app.graph.build import build_graph
 from langgraph.checkpoint.memory import InMemorySaver
+from langchain_core.messages import HumanMessage
 from main import app
 
 
@@ -29,7 +30,8 @@ class FakeRepository:
         self.next_message_id = 1
 
     async def resolve_conversation(self, user_id: str, conversation_id: int | None):
-        return SimpleNamespace(id=conversation_id or 9001, user_id=user_id)
+        return SimpleNamespace(id=conversation_id or 9001, user_id=user_id, summary=None,
+                               summary_upto_msg_id=None, layer1_from_msg_id=None)
 
     async def list_messages(self, conversation_id: int) -> list[SimpleNamespace]:
         return list(self.messages.get(conversation_id, []))
@@ -60,6 +62,7 @@ def fake_repository(monkeypatch) -> FakeRepository:
     monkeypatch.setattr(chat_service, "checkpointer", InMemorySaver(serde=chat_service.checkpointer.serde), raising=False)
     fake = FakeRepository()
     monkeypatch.setattr(conversation_repository, "resolve_conversation", fake.resolve_conversation)
+    monkeypatch.setattr(conversation_repository, "get_conversation", AsyncMock(return_value=None))
     monkeypatch.setattr(conversation_repository, "list_messages", fake.list_messages)
     monkeypatch.setattr(conversation_repository, "add_message", fake.add_message)
     return fake
@@ -99,7 +102,7 @@ def test_chat_request_uses_user_and_optional_conversation_id():
 
 
 @pytest.mark.anyio
-async def test_chat_streams_reply_and_saves_history(chat_client, graph_responses, fake_repository):
+async def test_chat_streams_reply_and_saves_history(chat_client, graph_responses, fake_repository, graph_model):
     reply_responses(graph_responses, "请提供订单号。", chunks=["请提供", "订单号。"])
     response = await chat_client.post("/api/chat", json={"user_id": "u", "conversation_id": 1001, "message": "查订单"})
     assert response.status_code == 200
@@ -111,16 +114,160 @@ async def test_chat_streams_reply_and_saves_history(chat_client, graph_responses
     assert [(r.role, r.content) for r in rows] == [("user", "查订单"), ("assistant", "请提供订单号。")]
     final_messages = graph_responses["requests"][-1]["messages"]
     assert [m["content"] for m in final_messages if m["role"] == "user"] == ["查订单"]
+    graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
+    snapshot = await graph.aget_state(chat_service._config(1001))
+    users = [m for m in snapshot.values["messages"] if isinstance(m, HumanMessage)]
+    assert [(m.id, m.content) for m in users] == [("db-1", "查订单")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("reset_checkpoint", [False, True])
+async def test_user_message_ids_survive_continuation_and_reload(
+    chat_client, graph_responses, fake_repository, graph_model, reset_checkpoint,
+):
+    reply_responses(graph_responses, "请提供订单号。")
+    await chat_client.post("/api/chat", json={"user_id": "u", "message": "查订单"})
+    if reset_checkpoint:
+        await chat_service.checkpointer.adelete_thread("conversation:9001")
+    graph_responses["items"] = [
+        {"content": "查询订单1001"},
+        {"content": '{"intent":"订单","confidence":0.95}'},
+        {"content": "订单已签收。"},
+    ]
+    response = await chat_client.post("/api/chat", json={
+        "user_id": "u", "conversation_id": 9001, "message": "订单1001",
+    })
+    assert read_events(response.text)[-1]["event"] == "done"
+    graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
+    snapshot = await graph.aget_state(chat_service._config(9001))
+    users = [m for m in snapshot.values["messages"] if isinstance(m, HumanMessage)]
+    assert [(m.id, m.content) for m in users] == [
+        ("db-1", "查订单"), ("db-3", "订单1001"),
+    ]
+    assert len(fake_repository.messages[9001]) == 4
+    if reset_checkpoint:
+        assert snapshot.values["messages"][1].id == "db-2"
+
+
+@pytest.mark.anyio
+async def test_reload_keeps_long_history_in_state_and_trims_only_model_input(
+    chat_client, graph_responses, fake_repository, graph_model,
+):
+    old_question = "早期订单线索：" + "old order detail " * 1000
+    old_answer = "早期答复内容：" + "old reply detail " * 1000
+    for role, content in [
+        ("user", old_question), ("assistant", old_answer),
+        ("user", "最近查询订单1001"), ("assistant", "最近订单已经签收"),
+    ]:
+        await fake_repository.add_message(9001, role, content)
+    graph_responses["items"] = [
+        {"content": "查询订单1001的状态"},
+        {"content": '{"intent":"订单","confidence":0.95}'},
+        {"content": "订单1001已签收。"},
+    ]
+
+    response = await chat_client.post("/api/chat", json={
+        "user_id": "u", "conversation_id": 9001, "message": "它现在怎么样了？",
+    })
+
+    assert read_events(response.text)[-1]["event"] == "done"
+    graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
+    snapshot = await graph.aget_state(chat_service._config(9001))
+    assert [(m.id, m.content) for m in snapshot.values["messages"][:5]] == [
+        ("db-1", old_question), ("db-2", old_answer),
+        ("db-3", "最近查询订单1001"), ("db-4", "最近订单已经签收"),
+        ("db-5", "它现在怎么样了？"),
+    ]
+    assert len(snapshot.values["messages"]) == len(fake_repository.messages[9001]) == 6
+    # 三次模型请求都使用裁短副本，保留近期线索，不携带超预算的早期原文。
+    assert len(graph_responses["requests"]) == 3
+    for request in graph_responses["requests"]:
+        content = json.dumps(request["messages"], ensure_ascii=False)
+        assert "早期订单线索" not in content
+        assert "早期答复内容" not in content
+        assert "最近查询订单1001" in content
+        assert "最近订单已经签收" in content
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("middle_over_budget", [False, True])
+async def test_long_history_downgrades_before_background_summary(
+    monkeypatch, chat_client, graph_responses, fake_repository, middle_over_budget,
+):
+    conversation = SimpleNamespace(
+        id=9001, user_id="u", summary=None, summary_upto_msg_id=None, layer1_from_msg_id=None,
+    )
+    monkeypatch.setattr(conversation_repository, "resolve_conversation", AsyncMock(return_value=conversation))
+    monkeypatch.setattr(conversation_repository, "get_conversation", AsyncMock(return_value=conversation))
+    # 短问题这一组略超最近层 2800 token，长问题这一组截短后也超中间层 1200 token。
+    old_question = "之前的订单1001。" + ("old order " * 150 if middle_over_budget else "")
+    old_answer = "订单1001已签收。" + "extra reply details " * 170
+    for role, content in [("user", old_question), ("assistant", old_answer),
+                          ("user", "最近问订单1002"), ("assistant", "最近的答复")]:
+        await fake_repository.add_message(9001, role, content)
+    downgraded, saving, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def advance(conversation_id, msg_id):
+        assert (conversation_id, msg_id) == (9001, 2)
+        conversation.layer1_from_msg_id = msg_id
+        downgraded.set()
+
+    async def append(conversation_id, from_msg_id, upto_msg_id, content):
+        assert (conversation_id, from_msg_id, upto_msg_id) == (9001, 1, 2)
+        saving.set()
+        await release.wait()
+        conversation.summary = content
+        conversation.summary_upto_msg_id = upto_msg_id
+        return 1
+
+    monkeypatch.setattr(conversation_repository, "update_layer1_from", advance)
+    monkeypatch.setattr(conversation_repository, "append_summary_segment", append)
+    graph_responses["items"] = [
+        {"content": "查询订单1002"}, {"content": '{"intent":"订单","confidence":0.95}'},
+        {"content": "当前答复"}, {"content": "用户之前问了订单1001，已签收。"},
+    ]
+    first = await chat_client.post("/api/chat", json={
+        "user_id": "u", "conversation_id": 9001, "message": "查这一单",
+    })
+    assert read_events(first.text)[-1]["event"] == "done"
+    await asyncio.wait_for(downgraded.wait(), 2)
+    if middle_over_budget:
+        await asyncio.wait_for(saving.wait(), 2)
+        assert conversation.summary_upto_msg_id is None
+        summary_request = graph_responses["requests"][-1]
+        assert old_answer in json.dumps(summary_request["messages"], ensure_ascii=False)
+    release.set()
+    if task := chat_service._context_tasks.get(9001):
+        await asyncio.wait_for(task, 2)
+    assert conversation.summary_upto_msg_id == (2 if middle_over_budget else None)
+    assert len(graph_responses["requests"]) == (4 if middle_over_budget else 3)
+
+    graph_responses["items"] = [
+        {"content": "查询早期订单1001"}, {"content": '{"intent":"订单","confidence":0.95}'},
+        {"content": "之前的订单1001已签收。"},
+    ]
+    second = await chat_client.post("/api/chat", json={
+        "user_id": "u", "conversation_id": 9001, "message": "最早那单怎么样？",
+    })
+    assert read_events(second.text)[-1]["event"] == "done"
+    requests = graph_responses["requests"][-3:]
+    agent_input = json.dumps(requests[-1]["messages"], ensure_ascii=False)
+    assert "订单1001" in agent_input and old_answer not in agent_input
+    if middle_over_budget:
+        for request in requests:
+            assert conversation.summary in json.dumps(request["messages"], ensure_ascii=False)
+    assert (await fake_repository.list_messages(9001))[1].content == old_answer
 
 
 @pytest.mark.anyio
 async def test_chat_sends_previous_history_and_ignores_tool_trace(chat_client, graph_responses, fake_repository):
     fake_repository.messages[1002] = [
-        SimpleNamespace(role="user", content="查询订单", tool_calls=None),
-        SimpleNamespace(role="assistant", content=None, tool_calls=[{"id": "old-call"}]),
-        SimpleNamespace(role="tool", content="工具原始结果", tool_calls=None),
-        SimpleNamespace(role="assistant", content="订单已经发货", tool_calls=None),
+        SimpleNamespace(id=1, role="user", content="查询订单", tool_calls=None),
+        SimpleNamespace(id=2, role="assistant", content=None, tool_calls=[{"id": "old-call"}]),
+        SimpleNamespace(id=3, role="tool", content="工具原始结果", tool_calls=None),
+        SimpleNamespace(id=4, role="assistant", content="订单已经发货", tool_calls=None),
     ]
+    fake_repository.next_message_id = 5
     reply_responses(graph_responses, "第一轮回答")
     graph_responses["items"].insert(0, {"content": "第一问"})
     await chat_client.post("/api/chat", json={"user_id": "u", "conversation_id": 1002, "message": "第一问"})
@@ -439,7 +586,7 @@ async def test_checkpoint_resets_retrieval_and_actions_for_next_business_turn(mo
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_unsuccessful_turn_does_not_leave_checkpoint(monkeypatch, graph_model, graph_responses, cancel):
+async def test_unsuccessful_turn_does_not_leave_checkpoint(monkeypatch, graph_model, graph_responses, cancel, fake_repository):
     if cancel:
         closed, release = asyncio.Event(), asyncio.Event()
         reply_responses(graph_responses, chunks=["半段", "后续"], control={"pause": release, "closed": closed})
@@ -451,6 +598,7 @@ async def test_unsuccessful_turn_does_not_leave_checkpoint(monkeypatch, graph_mo
         async def save(*args, **kwargs):
             if args[1] == "assistant":
                 raise RuntimeError("save failed")
+            return await fake_repository.add_message(*args, **kwargs)
         monkeypatch.setattr(conversation_repository, "add_message", save)
         reply_responses(graph_responses)
         with pytest.raises(RuntimeError):
@@ -579,7 +727,7 @@ async def test_refund_followups_use_coref_order_until_user_changes_it(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize('intent', ['退款退货', '售后'])
-async def test_resume_uses_selected_order_and_skips_classification(monkeypatch, chat_client, graph_responses, fake_repository, order_repositories, intent):
+async def test_resume_uses_selected_order_and_skips_classification(monkeypatch, chat_client, graph_responses, fake_repository, order_repositories, intent, graph_model):
     hit = {'id':7,'questions':'售后规则','answer':'需核实原因','source_file':'售后.md','section_path':'规则'}
     search = AsyncMock(return_value=retrieval.RetrievalResult([hit],'matched',.9,.3,[hit]))
     monkeypatch.setattr(retrieval, 'search_knowledge_multi_query', search)
@@ -599,6 +747,13 @@ async def test_resume_uses_selected_order_and_skips_classification(monkeypatch, 
     assert order['order_id'] in fake_repository.messages[9001][1].content
     assert 'original_question' in str(graph_responses['requests'][-1]['messages'])
     assert order['order_id'] in str(graph_responses['requests'][-1]['messages'])
+    graph = build_graph(graph_model, checkpointer=chat_service.checkpointer)
+    snapshot = await graph.aget_state(chat_service._config(9001))
+    users = [m for m in snapshot.values['messages'] if isinstance(m, HumanMessage)]
+    assert [(m.id, m.content) for m in users] == [
+        ('db-1', fake_repository.messages[9001][0].content),
+        ('db-2', fake_repository.messages[9001][1].content),
+    ]
     duplicate = await chat_client.post('/api/chat/resume',json={
         'user_id':'u','conversation_id':9001,'interrupt_id':pending['interrupt_id'],'order_id':order['order_id'],
     })

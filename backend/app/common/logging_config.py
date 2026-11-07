@@ -1,13 +1,44 @@
 """将客服图的节点记录和执行摘要输出到文件及终端。"""
 
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+from langchain_core.messages import BaseMessage
 
 
 LOG_DIR = Path(__file__).resolve().parents[3] / "log"
 MAX_LOG_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 3
+
+
+def log_model_input(
+    conversation_id: int | None,
+    node: str,
+    *,
+    question: str,
+    summary: str | None,
+    history: list[BaseMessage],
+    step: int | None = None,
+) -> None:
+    """记录当前问题、摘要和本次选中的历史正文。"""
+    record = {
+        "conversation_id": conversation_id,
+        "node": node,
+        "phase": "model_input",
+        "model_input": {
+            "question": question,
+            "summary": summary or "",
+            "history": [
+                {"role": "user" if message.type == "human" else "assistant", "content": message.content}
+                for message in history
+            ],
+        },
+    }
+    if step is not None:
+        record["step"] = step
+    logging.getLogger("agent").info("graph_node %s", json.dumps(record, ensure_ascii=False))
 
 
 def setup_logging() -> None:
