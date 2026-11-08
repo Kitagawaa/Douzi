@@ -54,7 +54,7 @@ async def query_order(
     """根据订单号查询订单信息及物流单号 tracking_no。查询物流前可先用此工具取得单号，返回 Mock 数据。"""
     order = next((item for item in MOCK_ORDERS if item["order_id"] == order_id), None)
     if order is None:
-        raise ValueError("未找到该模拟订单。")
+        return {"order_id": order_id, "found": False, "message": "未找到该模拟订单。", "is_mock": True}
     return order
 
 

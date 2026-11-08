@@ -28,6 +28,8 @@ def route_by_intent(state: ConversationState) -> Route:
     intent = state.get("intent")
     if intent is None or intent not in INTENT_TO_ROUTE:
         raise ValueError("意图分类状态无效。")
+    if state.get("ticket_requested"):
+        return "business"
     return INTENT_TO_ROUTE[intent]
 
 

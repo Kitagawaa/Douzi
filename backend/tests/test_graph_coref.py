@@ -93,12 +93,12 @@ async def test_model_failure_falls_back(graph_model, graph_responses):
 @pytest.mark.anyio
 async def test_timeout_falls_back_but_cancellation_propagates(monkeypatch, graph_model, graph_responses):
     module = import_module('app.graph.nodes.coref')
-    monkeypatch.setattr(module, 'COREF_TIMEOUT_SECONDS', .02)
+    monkeypatch.setattr(module.settings, 'coref_timeout', .02)
     graph_responses.update(started=asyncio.Event(), pause=asyncio.Event())
     state = turn(history=[HumanMessage('订单1001')])
     update = await coref(state, model=graph_model)
     assert update['trace'][-1]['outcome'] == 'fallback'
-    monkeypatch.setattr(module, 'COREF_TIMEOUT_SECONDS', 10)
+    monkeypatch.setattr(module.settings, 'coref_timeout', 10)
     graph_responses['started'].clear()
     task = asyncio.create_task(coref(state, model=graph_model))
     await asyncio.wait_for(graph_responses['started'].wait(), 2)

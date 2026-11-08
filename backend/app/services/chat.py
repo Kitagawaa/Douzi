@@ -24,6 +24,7 @@ from app.db.models import Message
 from app.graph.build import build_graph
 from app.graph.runtime import stream_graph
 from app.graph.state import SuggestedAction, initial_turn_state
+from app.tools.registry import get_all_specs
 
 
 # 整个进程共用一个存档器；重启后清空，首次请求会从消息表恢复历史。
@@ -34,7 +35,6 @@ checkpointer = InMemorySaver(serde=JsonPlusSerializer(
 _active_threads: set[str] = set()
 _context_tasks: dict[int, asyncio.Task] = {}
 logger = logging.getLogger(__name__)
-CHAT_RUN_TIMEOUT_SECONDS = 90  # 每次执行最多九十秒；选单暂停后连接结束，不计入等待时间。
 
 
 class ChatStateError(ValueError):
@@ -44,7 +44,7 @@ class ChatStateError(ValueError):
 class ChatEvent(TypedDict, total=False):
     """一次聊天过程中产生的事件。"""
 
-    event: Literal["conversation", "tool", "citations", "delta", "actions", "done", "interrupt", "order_selected"]
+    event: Literal["conversation", "tool", "citations", "delta", "actions", "done", "interrupt", "order_selected", "ticket_decided"]
     conversation_id: int
     name: str
     label: str
@@ -55,6 +55,8 @@ class ChatEvent(TypedDict, total=False):
     orders: list[dict]
     expires_at: str
     order: dict
+    ticket: dict
+    confirmed: bool
 
 
 def _config(conversation_id: int) -> dict:
@@ -130,8 +132,10 @@ async def _settle_context(conversation_id, graph, config, model, answer_id):
                                 "原话": item.content} for item in originals],
             }, ensure_ascii=False)),
         ]
-        async with asyncio.timeout(30):
-            reply = await model.bind(stream=False).ainvoke(prompt, max_completion_tokens=512)
+        async with asyncio.timeout(settings.summary_timeout):
+            reply = await model.bind(stream=False).ainvoke(
+                prompt, max_completion_tokens=settings.summary_max_output_tokens,
+            )
         if (not isinstance(reply, AIMessage) or not reply.text.strip()
                 or reply.response_metadata.get("finish_reason") == "length"):
             raise ValueError("摘要没有返回完整正文。")
@@ -153,12 +157,16 @@ async def stream_chat(
 ) -> AsyncIterator[ChatEvent]:
     """处理一次聊天，并依次返回会话、工具和回答事件。"""
     conversation = await conversation_repository.resolve_conversation(user_id, conversation_id)
-    graph = build_graph(model, checkpointer=checkpointer)
     config = _config(conversation.id)
     async with _exclusive(config):
+        # 本轮只发现一次，模型、执行器和查询提示共用这份清单。
+        specs = await get_all_specs()
+        graph = build_graph(model, checkpointer=checkpointer, specs=specs)
         snapshot = await graph.aget_state(config)
-        if any(task.interrupts for task in snapshot.tasks):
-            raise ChatStateError("请先选择订单继续，或点击“新对话”重新开始。")
+        pending = next((item for task in snapshot.tasks for item in task.interrupts), None)
+        if pending is not None:
+            action = "确认或取消工单" if pending.value["type"] == "confirm_ticket" else "选择订单继续"
+            raise ChatStateError(f"请先{action}，或点击“新对话”重新开始。")
         history = []
         if not snapshot.values:
             stored_messages = await conversation_repository.list_messages(conversation.id)
@@ -173,13 +181,14 @@ async def stream_chat(
         saved_message = await conversation_repository.add_message(conversation.id, "user", message)
         # 入库后把消息主键带进 State，后续可据此定位历史边界。
         state["messages"][-1].id = f"db-{saved_message.id}"
-        async with aclosing(_stream_turn(conversation.id, state, graph, config, model)) as events:
+        async with aclosing(_stream_turn(conversation.id, state, graph, config, model, specs=specs)) as events:
             async for event in events:
                 yield event
 
 
 async def stream_resume(
-    user_id: str, conversation_id: int, interrupt_id: str, order_id: str, model: BaseChatModel,
+    user_id: str, conversation_id: int, interrupt_id: str, model: BaseChatModel,
+    order_id: str | None = None, confirmed: bool | None = None,
 ) -> AsyncIterator[ChatEvent]:
     """校验选中的订单后恢复原图，不初始化新轮或再次识别意图。"""
     conversation = await conversation_repository.get_conversation(conversation_id)
@@ -187,33 +196,47 @@ async def stream_resume(
         raise PermissionError("无法访问该会话。")
     if conversation.status == "已结束":
         raise ChatStateError("会话已结束，请点击“新对话”重新开始。")
-    graph = build_graph(model, checkpointer=checkpointer)
     config = _config(conversation_id)
     async with _exclusive(config):
+        specs = await get_all_specs()
+        graph = build_graph(model, checkpointer=checkpointer, specs=specs)
         snapshot = await graph.aget_state(config)
         pending = next((item for task in snapshot.tasks for item in task.interrupts), None)
         if pending is None or pending.id != interrupt_id:
-            raise ChatStateError("订单选择已失效，请点击“新对话”重新开始。")
+            raise ChatStateError("操作已失效，请点击“新对话”重新开始。")
         if datetime.fromisoformat(pending.value["expires_at"]) <= datetime.now(UTC):
             await checkpointer.adelete_thread(config["configurable"]["thread_id"])
-            raise ChatStateError("订单选择已失效，请点击“新对话”重新开始。")
-        order = next((item for item in pending.value["orders"] if item["order_id"] == order_id), None)
-        if order is None:
-            raise ChatStateError("请选择当前列表中的订单。")
-        saved_message = await conversation_repository.add_message(
-            conversation_id, "user", f"已选择模拟订单 {order_id}：{order['product_name']}。",
-        )
+            raise ChatStateError("操作已失效，请点击“新对话”重新开始。")
+        is_ticket = pending.value["type"] == "confirm_ticket"
+        if is_ticket:
+            if type(confirmed) is not bool or order_id is not None:
+                raise ChatStateError("请确认或取消当前工单。")
+            resume_value = {"confirmed": confirmed}
+            text = "确认提交工单。" if confirmed else "取消提交工单。"
+        else:
+            if confirmed is not None:
+                raise ChatStateError("当前需要选择订单。")
+            order = next((item for item in pending.value["orders"] if item["order_id"] == order_id), None)
+            if order is None:
+                raise ChatStateError("请选择当前列表中的订单。")
+            text = f"已选择模拟订单 {order_id}：{order['product_name']}。"
+        saved_message = await conversation_repository.add_message(conversation_id, "user", text)
+        if not is_ticket:
+            resume_value = {"order_id": order_id, "message_id": saved_message.id}
         await conversation_repository.touch_conversation(conversation_id)
         async with aclosing(_stream_turn(
             conversation_id, snapshot.values, graph, config, model,
             # 选单节点恢复时用数据库主键构造对应的用户消息。
-            resume=Command(resume={"order_id": order_id, "message_id": saved_message.id}),
+            resume=Command(resume={pending.id: resume_value}),
+            specs=specs,
         )) as events:
             async for event in events:
                 yield event
+                if is_ticket and event["event"] == "conversation":
+                    yield {"event": "ticket_decided", "confirmed": confirmed}
 
 
-async def _stream_turn(conversation_id, state, graph, config, model, *, resume=None):
+async def _stream_turn(conversation_id, state, graph, config, model, *, specs, resume=None):
     """共用保存和事件转发；完成、正常暂停和执行失败分别处理。"""
     completed = False
     paused = False
@@ -224,8 +247,8 @@ async def _stream_turn(conversation_id, state, graph, config, model, *, resume=N
         # 收集本次展示的文字，结束后统一保存为助手消息。
         answer_parts = []
         # 内部事件只用于保存审计与答案，其余事件沿用现有 SSE 协议。
-        async with asyncio.timeout(CHAT_RUN_TIMEOUT_SECONDS), aclosing(
-            stream_graph(state, graph=graph, config=config, resume=resume),
+        async with asyncio.timeout(settings.chat_run_timeout), aclosing(
+            stream_graph(state, graph=graph, config=config, resume=resume, specs=specs),
         ) as events:
             async for event in events:
                 kind = event["event"]

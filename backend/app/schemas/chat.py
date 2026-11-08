@@ -12,12 +12,15 @@ class ChatRequest(BaseModel):
 
 
 class ResumeRequest(BaseModel):
-    """提交选中的订单，恢复当前会话。"""
+    """提交订单选择或工单决定，由待处理中断确定所需字段。"""
+
+    model_config = ConfigDict(extra="forbid")
 
     user_id: str = Field(min_length=1)
     conversation_id: int = Field(gt=0)
     interrupt_id: str = Field(min_length=1)
-    order_id: str = Field(min_length=1)
+    order_id: str | None = Field(default=None, min_length=1)
+    confirmed: bool | None = Field(default=None, strict=True)
 
 
 class ConversationPreview(BaseModel):

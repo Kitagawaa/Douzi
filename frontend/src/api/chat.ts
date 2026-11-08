@@ -98,6 +98,6 @@ async function readChatStream(
       }
     }
 
-    if (done) return
+    if (done) throw new Error('连接提前结束，处理结果尚未确认，请核对后再操作。')
   }
 }

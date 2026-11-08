@@ -11,6 +11,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 
+from app.common.config import settings
 from app.common.logging_config import log_model_input
 from app.core.memory import history_for_model
 from app.graph.state import ConversationState
@@ -18,9 +19,6 @@ from app.graph.state import ConversationState
 
 logger = logging.getLogger(__name__)
 
-
-# 最多等待 30 秒；超时后保留用户原话，继续后续流程。
-COREF_TIMEOUT_SECONDS = 30
 
 # 告诉模型如何借助历史理解当前消息：只补充有依据的信息，已完整或有歧义时保留原话。
 # history 放入近期对话，question 放入本轮原话；输出一条补全后的用户消息。
@@ -86,7 +84,7 @@ async def coref(state: ConversationState, *, model: BaseChatModel) -> dict:
         log_model_input(state["conversation_id"], "coref", question=question, summary=summary, history=history)
         reply = await asyncio.wait_for(
             rewriter.ainvoke({"history": history_text, "question": question}),
-            timeout=COREF_TIMEOUT_SECONDS,
+            timeout=settings.coref_timeout,
         )
         # 5. reply 是模型返回的消息，先确认其正文是文本，才能提取补全后的问题。
         if not isinstance(reply, AIMessage) or not isinstance(reply.content, str):

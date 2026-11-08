@@ -3,8 +3,12 @@ import inspect
 import pytest
 from pydantic import ValidationError
 
-from app.tools.builtin.logistics import query_logistics
+from langchain_core.tools import tool
+from mcp_servers.logistics_server import query_logistics as logistics_query
 from app.tools.builtin.orders import query_order, query_product
+
+
+query_logistics = tool(logistics_query)
 
 
 def model_properties(tool) -> dict:

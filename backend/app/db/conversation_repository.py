@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 
 from sqlalchemy import JSON, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models import Conversation, ConversationSummary, Message, Ticket
 from app.db.session import get_session
@@ -242,6 +243,7 @@ async def create_ticket(
     conversation_id: int,
     description: str,
     ticket_type: str,
+    *, tool_call_id: str | None = None,
 ) -> Ticket:
     """创建工单，保留会话当前的处理状态。"""
     async with get_session() as session:
@@ -249,13 +251,25 @@ async def create_ticket(
         if conversation is None:
             raise ValueError(f"会话不存在：{conversation_id}")
 
-        ticket = Ticket(
+        values = dict(
             ticket_no=_generate_ticket_no(),
             conversation_id=conversation_id,
             description=description,
             ticket_type=ticket_type,
+            tool_call_id=tool_call_id,
         )
-        session.add(ticket)
+        if tool_call_id is None:
+            ticket = Ticket(**values)
+            session.add(ticket)
+        else:
+            # 同一调用只插入一次，并发提交或恢复重放时返回原工单。
+            ticket = await session.scalar(insert(Ticket).values(**values).on_conflict_do_nothing(
+                constraint="uk_tickets_tool_call",
+            ).returning(Ticket))
+            if ticket is None:
+                ticket = (await session.scalars(select(Ticket).where(
+                    Ticket.conversation_id == conversation_id, Ticket.tool_call_id == tool_call_id,
+                ))).one()
 
     return ticket
 

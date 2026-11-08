@@ -23,10 +23,12 @@ from app.graph.nodes.retrieve_knowledge import retrieve_knowledge
 from app.graph.nodes.stop_reply import stop_reply
 from app.graph.routing import route_after_agent, route_after_retrieval, route_by_confidence, route_by_intent
 from app.graph.state import ConversationState
+from app.tools.registry import ToolSpec
 
 
 def build_graph(
     model: BaseChatModel, *, checkpointer: InMemorySaver | None = None,
+    specs: dict[str, ToolSpec],
 ) -> CompiledStateGraph:
     """把各个客服处理步骤连接起来，返回一套可运行的对话流程。
 
@@ -68,10 +70,10 @@ def build_graph(
         ("chitchat_reply", chitchat_reply),
 
         # 调用模型，申请查询工具，或直接回答、追问用户。
-        ("agent_llm", partial(agent_llm, model=model)),
+        ("agent_llm", partial(agent_llm, model=model, specs=specs)),
 
         # 执行允许的查询工具，将结果交回模型。
-        ("agent_tools", agent_tools),
+        ("agent_tools", partial(agent_tools, specs=specs)),
 
         # 达到处理上限时停止查询，返回固定回复。
         ("stop_reply", stop_reply),

@@ -1,8 +1,26 @@
 import json
+from contextlib import contextmanager
+import asyncio
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
 
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
+
+
+@pytest.fixture(autouse=True)
+def audit_storage(monkeypatch, request):
+    """普通用例隔离审计数据库；审计集成和真实服务用例保留实际写入。"""
+    if request.node.get_closest_marker("audit_db") or request.node.get_closest_marker("live"):
+        return
+    from unittest.mock import AsyncMock
+    from app.db import tool_audit_repository
+    monkeypatch.setattr(tool_audit_repository, "add_call", AsyncMock())
 
 
 class GraphResponseStream(httpx.AsyncByteStream):
@@ -34,7 +52,7 @@ def graph_responses():
 
 
 @pytest.fixture
-async def graph_model(graph_responses):
+async def graph_model(graph_responses, mcp_discovery):
     # 只替换 HTTP 边界，保留模型适配器、工具 schema、解析与 usage 行为。
     async def handle(request):
         graph_responses["requests"].append(json.loads(request.content))
@@ -89,3 +107,82 @@ async def graph_model(graph_responses):
             api_key="test-key", base_url="https://model.test/v1", model="test-model",
             http_async_client=client, max_retries=0, stream_usage=True,
         )
+
+
+@pytest.fixture(scope="session")
+def mcp_process(tmp_path_factory):
+    """为集成用例启动独立服务，允许指定同一端口验证重启。"""
+    @contextmanager
+    def start(command=None, port=None, server="logistics"):
+        if port is None:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                port = listener.getsockname()[1]
+        backend = Path(__file__).resolve().parents[1]
+        log_path = tmp_path_factory.mktemp("mcp") / "server.log"
+        with log_path.open("w") as output:
+            process = subprocess.Popen(
+                command or [sys.executable, "-m", f"mcp_servers.{server}_server"],
+                cwd=backend,
+                env={**os.environ, f"MCP_{server.upper()}_PORT": str(port), "PYTHONPATH": str(backend)},
+                stdout=output, stderr=subprocess.STDOUT,
+            )
+            try:
+                deadline = time.monotonic() + 10
+                while True:
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        pytest.fail(f"MCP 测试进程启动失败：{log_path.read_text()}")
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                yield f"http://127.0.0.1:{port}/mcp", process
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)
+    return start
+
+
+@pytest.fixture(scope="session")
+def logistics_server_url(mcp_process):
+    with mcp_process() as (url, _):
+        yield url
+
+
+@pytest.fixture(scope="session")
+def aftersales_server_url(mcp_process):
+    with mcp_process(server="aftersales") as (url, _):
+        yield url
+
+
+@pytest.fixture(scope="session")
+def logistics_spec(logistics_server_url):
+    from langchain_mcp_adapters.client import MultiServerMCPClient
+    from app.tools.registry import ToolSpec
+
+    tools = asyncio.run(MultiServerMCPClient({
+        "logistics": {"transport": "http", "url": logistics_server_url},
+    }).get_tools())
+    tool = next(tool for tool in tools if tool.name == "query_logistics")
+    return ToolSpec(
+        name=tool.name, description=tool.description, json_schema=tool.tool_call_schema,
+        tool=tool, label="查询物流", source="mcp", mcp_server="logistics",
+    )
+
+
+@pytest.fixture
+def mcp_discovery(monkeypatch, logistics_spec):
+    """发现阶段返回测试服务的工具，调用阶段仍通过真实 HTTP 执行。"""
+    from unittest.mock import AsyncMock
+    from app.tools import mcp_client
+
+    monkeypatch.setattr(mcp_client, "fetch_mcp_tools", AsyncMock(return_value={"logistics": [logistics_spec.tool]}))
+
+
+@pytest.fixture
+def tool_specs(mcp_discovery, logistics_spec):
+    from app.tools import registry
+
+    return {**registry._registry, logistics_spec.name: logistics_spec}

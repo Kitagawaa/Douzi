@@ -20,7 +20,7 @@ from langgraph.types import Command
 from app.core.citations import Citation
 from app.graph.state import ConversationState, SuggestedAction
 from app.graph.routing import route_by_intent
-from app.tools.registry import get_tool_spec
+from app.tools.registry import ToolSpec
 
 
 logger = logging.getLogger("agent")
@@ -48,6 +48,7 @@ class GraphEvent(TypedDict, total=False):
     orders: list[dict]
     expires_at: str
     order: dict
+    ticket: dict
 
 
 async def stream_graph(
@@ -56,6 +57,7 @@ async def stream_graph(
     graph: CompiledStateGraph,
     config: RunnableConfig,
     resume: Command | None = None,
+    specs: dict[str, ToolSpec],
 ) -> AsyncIterator[GraphEvent]:
     """执行完整客服流程，通过 yield 逐条向聊天服务返回事件。
 
@@ -182,7 +184,7 @@ async def stream_graph(
                             # 超限申请不会执行，也就不展示“正在查询”的提示。
                             if not update.get("agent_stop_reason"):
                                 for call in message.tool_calls:
-                                    spec = get_tool_spec(call["name"])
+                                    spec = specs.get(call["name"])
                                     yield {
                                         "event": "tool",
                                         "name": call["name"],

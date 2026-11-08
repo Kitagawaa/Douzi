@@ -51,11 +51,11 @@ async def test_knowledge_tool_preserves_source_metadata(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_no_hit_is_a_successful_tool_result(monkeypatch):
+async def test_no_hit_is_a_successful_tool_result(monkeypatch, tool_specs):
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=search_result([])))
     run, = await execute_tool_calls([
         {"name": "query_faq", "args": {"keyword": "无关问题"}, "id": "faq", "type": "tool_call"},
-    ])
+    ], specs=tool_specs)
     assert run.ok
     content = json.loads(run.tool_message.content)
     assert content["hits"] == []
@@ -68,12 +68,12 @@ async def test_no_hit_is_a_successful_tool_result(monkeypatch):
     (TimeoutError('private upstream'), 'timeout'),
     (ValueError('private upstream'), 'execution_error'),
 ])
-async def test_service_failure_is_an_error_and_not_retried(monkeypatch, failure, code):
+async def test_service_failure_is_an_error_and_not_retried(monkeypatch, failure, code, tool_specs):
     search = AsyncMock(side_effect=failure)
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     run, = await execute_tool_calls([
         {"name": "query_faq", "args": {"keyword": "邮费"}, "id": "faq", "type": "tool_call"},
-    ])
+    ], specs=tool_specs)
     assert not run.ok
     assert json.loads(run.tool_message.content)["error"]["code"] == code
     assert run.tool_message.artifact is None
@@ -115,7 +115,7 @@ async def test_faq_uses_shared_expansion_search(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(monkeypatch, graph_model, graph_responses):
+async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(monkeypatch, graph_model, graph_responses, tool_specs):
     graph_responses['items'] = [{'content': '{"terms":["邮费"]}'}]
     monkeypatch.setattr(retrieval, 'get_chat_model', lambda: graph_model)
     search = AsyncMock(return_value=search_result([
@@ -125,7 +125,7 @@ async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(mon
 
     run, = await execute_tool_calls([
         {'name': 'query_faq', 'args': {'keyword': '运费'}, 'id': 'faq', 'type': 'tool_call'},
-    ])
+    ], specs=tool_specs)
 
     assert run.ok
     assert run.tool_message.artifact is None
@@ -135,13 +135,13 @@ async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(mon
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("metadata", [{}, {"source_file": None, "section_path": None}])
-async def test_missing_source_metadata_keeps_original_evidence(monkeypatch, metadata):
+async def test_missing_source_metadata_keeps_original_evidence(monkeypatch, metadata, tool_specs):
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=search_result([
         {"id": 9, "questions": "原问题", "answer": "原文\n保持不变", **metadata},
     ])))
     run, = await execute_tool_calls([
         {"name": "query_faq", "args": {"keyword": "问题"}, "id": "faq", "type": "tool_call"},
-    ])
+    ], specs=tool_specs)
     assert run.ok
     assert json.loads(run.tool_message.content) == {"hits": [
         {"chunk_id": 9, "source_file": None, "section_path": "",
@@ -154,7 +154,7 @@ async def test_missing_source_metadata_keeps_original_evidence(monkeypatch, meta
     ('no_hit', None, '无有效召回证据'),
     ('low_score', .21, '最高精排分低于门槛'),
 ])
-async def test_low_confidence_artifact_is_separate_from_content_and_citations(monkeypatch, status, score, reason):
+async def test_low_confidence_artifact_is_separate_from_content_and_citations(monkeypatch, status, score, reason, tool_specs):
     from app.core.citations import prepare_citations
     chunks = [] if status == 'no_hit' else [
         {'id': 7, 'source_file': '售后.md', 'section_path': '退货',
@@ -164,7 +164,7 @@ async def test_low_confidence_artifact_is_separate_from_content_and_citations(mo
         retrieval.RetrievalResult([], status, score, .3, chunks)))
     runs = await execute_tool_calls([
         {'name': 'query_faq', 'args': {'keyword': '退货'}, 'id': 'faq', 'type': 'tool_call'},
-    ])
+    ], specs=tool_specs)
     run, = runs
     assert run.ok
     assert json.loads(run.tool_message.content) == {'hits': [], 'message': '没有找到相关知识'}

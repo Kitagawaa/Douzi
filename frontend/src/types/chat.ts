@@ -68,15 +68,30 @@ export interface OrderSelection {
   order?: MockOrder
 }
 
-export interface ResumeRequest {
+export interface TicketInterrupt {
+  event: 'interrupt'
+  interrupt_id: string
+  type: 'confirm_ticket'
+  tool_call_id: string
+  ticket: { ticket_type: TicketType; description: string }
+  expires_at: string
+}
+
+export interface TicketPreviewState {
+  status: 'pending' | 'confirmed' | 'cancelled'
+  ticket: TicketInterrupt['ticket']
+}
+
+export type ResumeRequest = {
   user_id: string
   conversation_id: number
   interrupt_id: string
-  order_id: string
-}
+} & ({ order_id: string } | { confirmed: boolean })
 
 export type ChatStreamEvent =
   | OrderInterrupt
+  | TicketInterrupt
+  | { event: 'ticket_decided'; confirmed: boolean }
   | { event: 'order_selected'; order: MockOrder }
   | { event: 'conversation'; conversation_id: number }
   | ({ event: 'tool' } & ChatTool)
@@ -91,6 +106,7 @@ export interface ChatMessage {
   role: ChatRole
   content: string
   orderSelection?: OrderSelection
+  ticketPreview?: TicketPreviewState
   isError?: boolean
   isComplete?: boolean
   feedback?: 'up' | 'down'

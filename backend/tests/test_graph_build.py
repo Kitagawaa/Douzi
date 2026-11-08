@@ -38,9 +38,9 @@ def turn(question):
     ("闲聊", "chitchat", "chitchat_reply", []),
     ("其他", "chitchat", "chitchat_reply", []),
 ])
-async def test_graph_fixed_routes_only_call_classifier(graph_model, graph_responses, intent, route, node, actions):
+async def test_graph_fixed_routes_only_call_classifier(graph_model, graph_responses, intent, route, node, actions, tool_specs):
     graph_responses["items"] = [classified(intent)]
-    graph = build_graph(graph_model)
+    graph = build_graph(graph_model, specs=tool_specs)
     assert graph_responses["requests"] == []
 
     question = {"投诉": "我要投诉", "人工": "帮我转人工", "闲聊": "你好", "其他": "帮我写代码"}[intent]
@@ -55,7 +55,7 @@ async def test_graph_fixed_routes_only_call_classifier(graph_model, graph_respon
 
 
 @pytest.mark.anyio
-async def test_business_graph_queries_logistics_without_forced_retrieval(monkeypatch, graph_model, graph_responses):
+async def test_business_graph_queries_logistics_without_forced_retrieval(monkeypatch, graph_model, graph_responses, tool_specs):
     search = AsyncMock()
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     graph_responses["items"] = [
@@ -65,7 +65,7 @@ async def test_business_graph_queries_logistics_without_forced_retrieval(monkeyp
         {"content": "模拟查询：订单正在运输中。"},
     ]
 
-    result = await build_graph(graph_model).ainvoke(turn("订单1001物流到哪了？"))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("订单1001物流到哪了？"))
 
     search.assert_not_awaited()
     assert result["route"] == "business"
@@ -86,14 +86,14 @@ async def test_business_graph_queries_logistics_without_forced_retrieval(monkeyp
 
 
 @pytest.mark.anyio
-async def test_graph_passes_order_product_name_to_next_tool(graph_model, graph_responses):
+async def test_graph_passes_order_product_name_to_next_tool(graph_model, graph_responses, tool_specs):
     graph_responses["items"] = [
         classified("订单"), tool_request("query_order", {"order_id": "1001"}, "order"),
         tool_request("query_product", {"product_name": "自动饮水机"}, "product"),
         {"content": "已查询订单商品的库存，以上为模拟数据。"},
     ]
 
-    result = await build_graph(graph_model).ainvoke(turn("订单1001买的商品现在有多少库存？"))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("订单1001买的商品现在有多少库存？"))
 
     order = json.loads(result["messages"][2].content)
     product_call = result["messages"][3].tool_calls[0]
@@ -104,13 +104,13 @@ async def test_graph_passes_order_product_name_to_next_tool(graph_model, graph_r
 
 
 @pytest.mark.anyio
-async def test_knowledge_graph_answers_from_pre_retrieved_citations(monkeypatch, graph_model, graph_responses):
+async def test_knowledge_graph_answers_from_pre_retrieved_citations(monkeypatch, graph_model, graph_responses, tool_specs):
     hit = {"id": 7, "source_file": "配送.md", "section_path": "运费", "questions": "运费", "answer": "满99元包邮"}
     search = AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit]))
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
     graph_responses["items"] = [classified("商品咨询"), {"content": "满99元包邮。[1]"}]
 
-    result = await build_graph(graph_model).ainvoke(turn("运费怎么算？"))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("运费怎么算？"))
 
     search.assert_awaited_once_with("运费怎么算？", model=graph_model)
     assert result["answer"] == "满99元包邮。[1]"
@@ -120,7 +120,7 @@ async def test_knowledge_graph_answers_from_pre_retrieved_citations(monkeypatch,
 
 
 @pytest.mark.anyio
-async def test_knowledge_graph_expands_once_before_search_and_keeps_citations(monkeypatch, graph_model, graph_responses):
+async def test_knowledge_graph_expands_once_before_search_and_keeps_citations(monkeypatch, graph_model, graph_responses, tool_specs):
     hit = {"id": 7, "source_file": "配送.md", "section_path": "运费", "questions": "运费", "answer": "满99元包邮"}
     search = AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit]))
     monkeypatch.setattr(retrieval, "search_knowledge_result", search)
@@ -129,7 +129,7 @@ async def test_knowledge_graph_expands_once_before_search_and_keeps_citations(mo
         {"content": "满99元包邮。[1]"},
     ]
 
-    result = await build_graph(graph_model).ainvoke(turn("运费怎么算？"))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("运费怎么算？"))
 
     search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费 配送费")
     assert result["resolved_query"] == "运费怎么算？"
@@ -141,7 +141,7 @@ async def test_knowledge_graph_expands_once_before_search_and_keeps_citations(mo
 
 
 @pytest.mark.anyio
-async def test_pre_retrieval_and_two_faq_rounds_share_first_snapshots(monkeypatch, graph_model, graph_responses):
+async def test_pre_retrieval_and_two_faq_rounds_share_first_snapshots(monkeypatch, graph_model, graph_responses, tool_specs):
     def result(hits):
         return retrieval.RetrievalResult(hits, "matched", .9, .3, hits)
 
@@ -155,7 +155,7 @@ async def test_pre_retrieval_and_two_faq_rounds_share_first_snapshots(monkeypatc
         tool_request("query_faq", {"keyword": "第三主题"}, "faq-2"), {"content": "政策依据见引用。[1][2][3]"},
     ]
 
-    state = await build_graph(graph_model).ainvoke(turn("运费和其他政策怎么规定？"))
+    state = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("运费和其他政策怎么规定？"))
 
     assert [(c["n"], c["chunk_id"], c["answer"]) for c in state["citations"]] == [(1, 7, "最初原文"), (2, 9, "第二主题"), (3, 11, "第三主题")]
     request = graph_responses["requests"][-1]
@@ -167,13 +167,13 @@ async def test_pre_retrieval_and_two_faq_rounds_share_first_snapshots(monkeypatc
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("status,score", [("no_hit", None), ("low_score", .2)])
-async def test_weak_knowledge_graph_bypasses_agent(monkeypatch, graph_model, graph_responses, status, score):
+async def test_weak_knowledge_graph_bypasses_agent(monkeypatch, graph_model, graph_responses, status, score, tool_specs):
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult([], status, score, .3, [])))
     add = AsyncMock()
     monkeypatch.setattr(low_confidence_repository, "add_question", add)
     graph_responses["items"] = [classified("商品咨询")]
 
-    result = await build_graph(graph_model).ainvoke(turn("未知商品退货规则？"))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("未知商品退货规则？"))
 
     assert result["agent_steps"] == 0
     assert result["citations"] == []
@@ -184,9 +184,9 @@ async def test_weak_knowledge_graph_bypasses_agent(monkeypatch, graph_model, gra
 
 
 @pytest.mark.anyio
-async def test_followup_ends_turn_and_next_turn_keeps_history_but_resets_outputs(graph_model, graph_responses):
+async def test_followup_ends_turn_and_next_turn_keeps_history_but_resets_outputs(graph_model, graph_responses, tool_specs):
     graph_responses["items"] = [classified("订单"), {"content": "请提供订单号。"}]
-    graph = build_graph(graph_model)
+    graph = build_graph(graph_model, specs=tool_specs)
     first = await graph.ainvoke(turn("帮我查订单"))
     assert len(first["messages"]) == 2
     assert first["messages"][-1].content == "请提供订单号。"
@@ -203,14 +203,14 @@ async def test_followup_ends_turn_and_next_turn_keeps_history_but_resets_outputs
 
 
 @pytest.mark.anyio
-async def test_step_limit_stops_sixth_tool_and_closes_pending_call(monkeypatch, graph_model, graph_responses):
+async def test_step_limit_stops_sixth_tool_and_closes_pending_call(monkeypatch, graph_model, graph_responses, tool_specs):
     execute = AsyncMock(wraps=engine.execute_tool_calls)
     monkeypatch.setattr(engine, "execute_tool_calls", execute)
     graph_responses["items"] = [classified("订单"), *[
         tool_request("query_order", {"order_id": "1001"}, f"order-{i}") for i in range(6)
     ]]
 
-    result = await build_graph(graph_model).ainvoke(turn("查订单1001"), config={"recursion_limit": 40})
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("查订单1001"), config={"recursion_limit": 40})
 
     assert result["agent_steps"] == 6
     assert result["agent_stop_reason"] == "step_limit"
@@ -224,12 +224,14 @@ async def test_step_limit_stops_sixth_tool_and_closes_pending_call(monkeypatch, 
 
 
 @pytest.mark.anyio
-async def test_input_budget_stops_before_agent_model_request(graph_model, graph_responses):
+async def test_input_budget_stops_before_agent_model_request(monkeypatch, graph_model, graph_responses, tool_specs):
+    from app.common.config import settings
+    monkeypatch.setattr(settings, "model_context_window", 32_768)
     graph_responses["items"] = [classified("订单")]
 
-    result = await build_graph(graph_model).ainvoke(turn("查询订单" * 15000))
+    result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("查询订单" * 15000))
 
-    assert result["agent_stop_reason"] == "token_limit"
+    assert result["agent_stop_reason"] == "context_limit"
     assert result["route"] == "business"
     assert result["agent_steps"] == 0
     assert result["trace"][-1]["node"] == "stop_reply"

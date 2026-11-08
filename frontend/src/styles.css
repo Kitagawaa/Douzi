@@ -612,3 +612,7 @@ button, textarea { font: inherit; }
 .ticket-form input, .ticket-form select, .ticket-form textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font: inherit; color: inherit; background: #fff; }
 .ticket-form textarea { resize: vertical; }
 .ticket-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.ticket-preview { margin-top: 12px; padding: 16px; border: 1px solid #dedbd5; border-radius: 12px; background: #faf9f6; }
+.ticket-preview h3 { margin: 0 0 12px; font-size: 15px; }
+.ticket-preview-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ticket-preview-actions { display: flex; gap: 10px; margin-top: 12px; }

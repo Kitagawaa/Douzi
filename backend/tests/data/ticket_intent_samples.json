@@ -1,0 +1,14 @@
+[
+  {"id":"ticket-missing-description","message":"帮我建个工单","history":[],"expected_intent":"人工","expected_ticket_requested":true},
+  {"id":"ticket-feedback","message":"帮我创建反馈工单，客服一直没有回复。","history":[],"expected_intent":"人工","expected_ticket_requested":true},
+  {"id":"ticket-repair","message":"帮我建售后工单，饮水机漏水。","history":[],"expected_intent":"售后","expected_ticket_requested":true},
+  {"id":"ticket-refund","message":"帮我提交订单1001的退款工单。","history":[],"expected_intent":"退款退货","expected_ticket_requested":true},
+  {"id":"ticket-policy","message":"如何创建工单？","history":[],"expected_intent":"商品咨询","expected_ticket_requested":false},
+  {"id":"ticket-negation","message":"不要建工单，帮我查订单1001。","history":[],"expected_intent":"订单","expected_ticket_requested":false},
+  {"id":"ticket-human-only","message":"帮我转人工。","history":[],"expected_intent":"人工","expected_ticket_requested":false},
+  {"id":"ticket-complaint-only","message":"我要投诉配送服务。","history":[],"expected_intent":"投诉","expected_ticket_requested":false},
+  {"id":"ticket-refund-only","message":"帮我给订单1001申请退款。","history":[],"expected_intent":"退款退货","expected_ticket_requested":false},
+  {"id":"ticket-followup","message":"饮水机漏水了。","ticket_pending":true,"history":[{"role":"user","content":"帮我建个工单。"},{"role":"assistant","content":"请说明具体的问题。"}],"expected_intent":"售后","expected_ticket_requested":true},
+  {"id":"ticket-switch","message":"先不建工单了，查一下订单1001的物流。","ticket_pending":true,"history":[{"role":"user","content":"帮我建个工单。"},{"role":"assistant","content":"请说明具体的问题。"}],"expected_intent":"物流","expected_ticket_requested":false},
+  {"id":"ticket-finished-history","message":"订单1001现在到哪里了？","history":[{"role":"user","content":"帮我建工单。"},{"role":"assistant","content":"工单已创建，工单号T001。"}],"expected_intent":"物流","expected_ticket_requested":false}
+]

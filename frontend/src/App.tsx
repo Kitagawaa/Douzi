@@ -10,6 +10,7 @@ import {
 import { MessageContent } from './components/MessageContent'
 import { OrderPicker } from './components/OrderPicker'
 import { TicketDialog } from './components/TicketDialog'
+import { TicketPreview } from './components/TicketPreview'
 import { CitationDialog } from './components/CitationDialog'
 import { AnswerFeedback } from './components/AnswerFeedback'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
@@ -17,7 +18,7 @@ import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
-import type { ChatAction, ChatMessage, Citation, ConversationPreview, MockOrder, OrderInterrupt, TicketDraft } from './types/chat'
+import type { ChatAction, ChatMessage, Citation, ConversationPreview, MockOrder, OrderInterrupt, TicketDraft, TicketInterrupt } from './types/chat'
 
 
 function ServiceIcon() {
@@ -52,6 +53,8 @@ function App() {
   const [isSending, setIsSending] = useState(false)
   const [pendingOrder, setPendingOrder] = useState<{ interrupt: OrderInterrupt; messageId: string } | null>(null)
   const [orderError, setOrderError] = useState('')
+  const [pendingTicket, setPendingTicket] = useState<{ interrupt: TicketInterrupt; messageId: string } | null>(null)
+  const [ticketError, setTicketError] = useState('')
   const [ticketForm, setTicketForm] = useState<{ messageId: string; conversationId: number; draft: TicketDraft } | null>(null)
   const [conversationId, setConversationId] = useState(() => getConversationId(localStorage))
   const [conversations, setConversations] = useState<ConversationPreview[]>([])
@@ -112,6 +115,8 @@ function App() {
   function showConversation(id: number | null, history: ChatMessage[]) {
     setPendingOrder(null)
     setOrderError('')
+    setPendingTicket(null)
+    setTicketError('')
     setTicketForm(null)
     setSelectedCitation(null)
     setHistoryError('')
@@ -127,7 +132,7 @@ function App() {
   }
 
   async function handleSelectConversation(id: number) {
-    if (requestBusy.current || pendingOrder || id === conversationId) return
+    if (requestBusy.current || pendingOrder || pendingTicket || id === conversationId) return
     requestBusy.current = true
     setIsLoadingHistory(true)
     setHistoryError('')
@@ -179,7 +184,7 @@ function App() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const message = input.trim()
-    if (!message || requestBusy.current || pendingOrder) return
+    if (!message || requestBusy.current || pendingOrder || pendingTicket) return
     requestBusy.current = true
     setOrderError('')
     setHistoryError('')
@@ -211,8 +216,13 @@ function App() {
             saveConversationId(localStorage, event.conversation_id)
           }
           if (event.event === 'interrupt') {
-            setPendingOrder({ interrupt: event, messageId: assistantMessageId })
-            setOrderError('')
+            if (event.type === 'select_order') {
+              setPendingOrder({ interrupt: event, messageId: assistantMessageId })
+              setOrderError('')
+            } else {
+              setPendingTicket({ interrupt: event, messageId: assistantMessageId })
+              setTicketError('')
+            }
           }
           setMessages((current) =>
             current.map((item) => {
@@ -278,6 +288,43 @@ function App() {
     }
   }
 
+  async function handleTicketDecision(confirmed: boolean) {
+    if (requestBusy.current || !pendingTicket || conversationId === null) return
+    requestBusy.current = true
+    setIsSending(true)
+    setTicketError('')
+    const pending = pendingTicket
+    const savedId = conversationId
+    const replyId = crypto.randomUUID()
+    let accepted = false
+    try {
+      await streamResume({ user_id: USER_ID, conversation_id: savedId,
+        interrupt_id: pending.interrupt.interrupt_id, confirmed }, (event) => {
+        if (event.event === 'conversation') return
+        if (event.event === 'ticket_decided') {
+          if (accepted) return
+          accepted = true
+          setPendingTicket(null)
+          setMessages((current) => [
+            ...current.map((item) => item.id === pending.messageId ? applyChatEvent(item, event) : item),
+            { id: crypto.randomUUID(), role: 'user', content: event.confirmed ? '确认提交工单。' : '取消提交工单。' },
+            { id: replyId, role: 'assistant', content: '', conversationId: savedId },
+          ])
+          return
+        }
+        if (accepted) setMessages((current) => current.map((item) => item.id === replyId ? applyChatEvent(item, event) : item))
+      })
+      if (!accepted) throw new Error('未收到确认结果，请重试。')
+    } catch (error) {
+      const text = error instanceof Error ? error.message : '工单处理失败，请重试。'
+      if (accepted) setMessages((current) => current.map((item) => item.id === replyId ? { ...item, content: text, isError: true } : item))
+      else setTicketError(text)
+    } finally {
+      requestBusy.current = false
+      setIsSending(false)
+    }
+  }
+
   const chatBusy = isSending || isLoadingHistory
 
   return (
@@ -292,7 +339,7 @@ function App() {
             {conversations.map(({ id, preview }) => (
               <button key={id} type="button" className="conversation-item"
                 aria-current={conversationId === id ? 'true' : undefined}
-                disabled={chatBusy || !!pendingOrder}
+                disabled={chatBusy || !!pendingOrder || !!pendingTicket}
                 title={preview || '新对话'}
                 onClick={() => void handleSelectConversation(id)}>
                 {preview || '新对话'}
@@ -339,6 +386,9 @@ function App() {
                     <OrderPicker pending={pendingOrder.interrupt} busy={isSending} error={orderError} onSelect={handleSelectOrder} />
                     : <p>已选择模拟订单 {message.orderSelection.order?.order_id}（{message.orderSelection.order?.product_name}）</p>}
                 </div>}
+                {message.ticketPreview && <TicketPreview preview={message.ticketPreview} busy={isSending}
+                  error={pendingTicket?.messageId === message.id ? ticketError : ''}
+                  onDecide={(confirmed) => void handleTicketDecision(confirmed)} />}
                 {message.role === 'assistant' && message.isComplete && !message.isError && !!message.actions?.length &&
                   <div className="chat-actions">
                     {message.actions.map((action) => (
@@ -367,8 +417,8 @@ function App() {
             id="message"
             rows={1}
             value={input}
-            placeholder={pendingOrder ? '请先选择订单，或点击“新对话”重新开始' : '输入你的问题…'}
-            disabled={chatBusy || !!pendingOrder}
+            placeholder={pendingOrder ? '请先选择订单，或点击“新对话”重新开始' : pendingTicket ? '请先确认或取消工单' : '输入你的问题…'}
+            disabled={chatBusy || !!pendingOrder || !!pendingTicket}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -377,7 +427,7 @@ function App() {
               }
             }}
           />
-          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={chatBusy || !!pendingOrder || !input.trim()}>
+          <button type="submit" aria-label={isSending ? '正在回复' : '发送消息'} disabled={chatBusy || !!pendingOrder || !!pendingTicket || !input.trim()}>
             {isSending ? <span className="sending-indicator">···</span> :
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg>}
           </button>

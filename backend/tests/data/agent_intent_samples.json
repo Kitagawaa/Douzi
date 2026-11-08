@@ -2,5 +2,11 @@
   {"id":"order-product-stock","message":"查一下订单1001买的商品，现在还有多少库存？","history":[],"expected_intent":"订单"},
   {"id":"order-product-price","message":"先查订单1001买的商品，再查它现在的价格。","history":[],"expected_intent":"订单"},
   {"id":"generic-product-stock","message":"猫抓板现在有库存吗？","history":[],"expected_intent":"商品咨询"},
-  {"id":"order-refund-policy","message":"订单1001买的商品能退货吗？","history":[],"expected_intent":"退款退货"}
+  {"id":"order-refund-policy","message":"订单1001买的商品能退货吗？","history":[],"expected_intent":"退款退货"},
+  {"id":"order-warranty","message":"订单1001还在保吗？","history":[],"expected_intent":"订单"},
+  {"id":"order-warranty-expiry","message":"订单1001的保修什么时候到期？","history":[],"expected_intent":"订单"},
+  {"id":"order-warranty-missing-id","message":"我的商品还在保吗？","history":[],"expected_intent":"订单"},
+  {"id":"order-return-status","message":"订单1001的退货处理到哪了？","history":[],"expected_intent":"订单"},
+  {"id":"order-return-missing-id","message":"退货处理到哪了？","history":[],"expected_intent":"订单"},
+  {"id":"order-return-history","message":"那退货处理到哪了？","history":[{"role":"user","content":"我之前申请了订单1001退货。"},{"role":"assistant","content":"好的，您想查询什么信息？"}],"expected_intent":"订单"}
 ]

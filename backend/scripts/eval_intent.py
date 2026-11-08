@@ -20,10 +20,10 @@ from app.graph.routing import route_by_intent
 from app.graph.state import initial_turn_state
 
 
-async def main(output: Path):
+async def main(output: Path, sample_paths: list[Path] | None = None):
     samples = []
-    for name in ('intent_samples.json', 'agent_intent_samples.json'):
-        samples.extend(json.loads((Path('backend/tests/data') / name).read_text()))
+    for path in sample_paths or [Path('backend/tests/data') / name for name in ('intent_samples.json', 'agent_intent_samples.json')]:
+        samples.extend(json.loads(path.read_text()))
     model = get_chat_model()
     report = dict(model=settings.chat_model,
                   prompt_hash=hashlib.sha256(str(INTENT_CLASSIFY_PROMPT).encode()).hexdigest(),
@@ -36,6 +36,7 @@ async def main(output: Path):
                        for m in sample['history']]
             state = initial_turn_state(user_id='intent-eval', conversation_id=None,
                                        message=sample['message'], history=history)
+            state['ticket_requested'] = sample.get('ticket_pending', False)
             row = dict(**sample)
             started = perf_counter()
             try:
@@ -45,7 +46,10 @@ async def main(output: Path):
                 route = route_by_intent(state)
                 row.update(resolved_query=state['resolved_query'], intent=state['intent'],
                            confidence=state['intent_confidence'], route=route,
-                           correct=state['intent'] == sample['expected_intent'], trace=state['trace'])
+                           ticket_requested=state.get('ticket_requested', False),
+                           correct=(state['intent'] == sample['expected_intent'] and
+                                    ('expected_ticket_requested' not in sample or state.get('ticket_requested', False) == sample['expected_ticket_requested'])),
+                           trace=state['trace'])
                 if route in ('chitchat', 'complaint'):
                     reply = chitchat_reply(state) if route == 'chitchat' else complaint_reply(state)
                     row.update(answer=reply['answer'], actions=reply['suggested_actions'])
@@ -70,4 +74,6 @@ async def main(output: Path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
-    asyncio.run(main(parser.parse_args().output))
+    parser.add_argument('--samples', type=Path, nargs='+')
+    args = parser.parse_args()
+    asyncio.run(main(args.output, args.samples))

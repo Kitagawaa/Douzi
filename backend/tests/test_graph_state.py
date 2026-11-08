@@ -31,7 +31,7 @@ def test_initial_turn_state_resets_previous_outputs() -> None:
         retrieval_result=RetrievalResult([], "no_hit", None, .3, []),
         evidence_sufficient=False, order_id="MOCK1", order_data={"order_id":"MOCK1"},
         agent_steps=6, tokens_used=12000, token_usage_estimated=True,
-        agent_stop_reason="token_limit", citations=[{"n": 1, "chunk_id": 7}],
+        agent_stop_reason="context_limit", citations=[{"n": 1, "chunk_id": 7}],
         trace=[{"node": "complaint_reply", "outcome": "reply"}],
     )
 

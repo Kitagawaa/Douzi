@@ -5,7 +5,7 @@ from app.tools.registry import get_all_tools, get_tool_spec, register
 
 
 def test_registry_exposes_tools_in_stable_order() -> None:
-    expected_names = ["query_order", "query_product", "query_logistics", "query_faq", "create_ticket", "transfer_human"]
+    expected_names = ["query_order", "query_product", "query_faq", "show_ticket_form", "create_ticket", "transfer_human"]
 
     assert [tool.name for tool in get_all_tools()] == expected_names
 

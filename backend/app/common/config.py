@@ -3,10 +3,6 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-MAX_AGENT_STEPS = 6  # 本轮 Agent 模型调用上限，包含最终答复。
-MAX_AGENT_TOKENS = 12_000  # 本轮 Agent 累计输入与输出额度。
-MAX_MODEL_OUTPUT_TOKENS = 1024  # 每次 Agent 调用的输出上限。
-
 
 class Settings(BaseSettings):
     """应用配置。"""
@@ -20,9 +16,17 @@ class Settings(BaseSettings):
     chat_api_key: str = Field(repr=False)
     chat_base_url: str = "https://api.siliconflow.cn/v1"
     chat_model: str = "deepseek-ai/DeepSeek-V4.1-Flash"
-    model_context_window: int = Field(default=32_768, gt=0)  # 预算使用的保守窗口值，可按实际模型配置。
+    # Agent 与历史预算统一在这里定义；环境变量只覆盖这些默认值。
+    model_context_window: int = Field(default=1_000_000, gt=0)  # 当前默认模型约 1M 窗口，换模型时同步配置。
+    max_agent_steps: int = Field(default=6, gt=0)  # 本轮最多调用模型的次数，包含最终答复。
+    max_model_output_tokens: int = Field(default=1024, gt=0)  # 每次 Agent 调用的输出上限。
+    summary_max_output_tokens: int = Field(default=512, gt=0)  # 每次历史摘要的输出上限。
+    chars_per_token: float = Field(default=1.2, gt=0)  # 估算时多少字符折算成一个 token。
     recent_history_max_tokens: int = Field(default=2800, gt=0)  # 最近层原文的降级门槛。
     middle_history_max_tokens: int = Field(default=1200, gt=0)  # 中间层截短后的摘要触发门槛。
+    chat_run_timeout: float = Field(default=90, gt=0)  # 单次聊天处理秒数，不含等待用户确认。
+    coref_timeout: float = Field(default=30, gt=0)  # 指代补全请求的超时秒数。
+    summary_timeout: float = Field(default=30, gt=0)  # 历史摘要请求的超时秒数。
     # Embedding 与聊天模型使用同一个硅基流动账号和 chat_api_key。
     embed_base_url: str = "https://api.siliconflow.cn/v1"
     embed_model: str = "Qwen/Qwen3-Embedding-0.6B"
@@ -33,6 +37,11 @@ class Settings(BaseSettings):
     # 本地运行后端时，通过宿主机端口连接 Milvus。
     milvus_uri: str = "http://localhost:19530"
     database_url: str = "postgresql+asyncpg://douzi:douzi@localhost:5432/douzi"
+
+    mcp_logistics_url: str = "http://127.0.0.1:8101/mcp"
+    mcp_aftersales_url: str = "http://127.0.0.1:8102/mcp"
+    mcp_discovery_timeout: float = Field(default=3.0, gt=0)
+    mcp_tool_timeout: float = Field(default=5.0, gt=0)
 
 
 settings = Settings()

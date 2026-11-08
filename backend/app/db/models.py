@@ -130,6 +130,7 @@ class Ticket(Base):
             name="ck_tickets_status",
         ),
         Index("idx_tickets_conversation_id", "conversation_id"),
+        UniqueConstraint("conversation_id", "tool_call_id", name="uk_tickets_tool_call"),
     )
 
     # 工单编号
@@ -138,6 +139,7 @@ class Ticket(Base):
     conversation_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("conversations.id"), nullable=False
     )
+    tool_call_id: Mapped[str | None] = mapped_column(String(64), comment="聊天建单调用编号；表单提交为空")
     # 问题描述
     description: Mapped[str] = mapped_column(Text, nullable=False)
     # 工单类型
@@ -238,3 +240,35 @@ class LowConfidenceQuestion(Base):
         JSONB(none_as_null=True), server_default=text("'[]'::jsonb"), comment="当次召回证据快照")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), comment="入池时间")
+
+
+class ToolAuditLog(Base):
+    """一次工具调用的最终结果，独立于会话和业务事务保存。"""
+
+    __tablename__ = "tool_audit_logs"
+    __table_args__ = (
+        CheckConstraint("status IN ('成功', '失败', '超时', '校验拦下', '权限拒绝')", name="ck_tool_audit_status"),
+        CheckConstraint("tool_source IN ('builtin', 'mcp')", name="ck_tool_audit_source"),
+        CheckConstraint("retry_count >= 0", name="ck_tool_audit_retry_count"),
+        CheckConstraint("duration_ms >= 0", name="ck_tool_audit_duration_ms"),
+        Index("idx_tool_audit_conversation_id", "conversation_id"),
+        Index("idx_tool_audit_tool_name", "tool_name"),
+        Index("idx_tool_audit_status", "status"),
+        {"comment": "工具调用审计留痕"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    # 不挂外键，业务记录不存在或回滚时仍可保存审计。
+    conversation_id: Mapped[int | None] = mapped_column(BigInteger, comment="所属会话")
+    tool_call_id: Mapped[str | None] = mapped_column(String(64), comment="模型工具调用编号")
+    tool_name: Mapped[str] = mapped_column(String(128), comment="工具名")
+    tool_source: Mapped[str | None] = mapped_column(String(16), comment="内置或MCP；未知工具为空")
+    mcp_server: Mapped[str | None] = mapped_column(String(64), comment="MCP服务名")
+    arguments: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), comment="调用参数")
+    result_summary: Mapped[str | None] = mapped_column(Text, comment="返回结果摘要")
+    status: Mapped[str] = mapped_column(String(16), comment="本次调用结局")
+    error_message: Mapped[str | None] = mapped_column(String(512), comment="失败或拦截原因")
+    retry_count: Mapped[int] = mapped_column(server_default="0", comment="实际重试次数")
+    duration_ms: Mapped[int] = mapped_column(comment="校验及执行总耗时，不含审计写入")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), comment="记录时间")

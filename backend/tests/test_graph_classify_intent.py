@@ -75,6 +75,7 @@ async def test_structured_intents_feed_existing_routing(model, response, intent,
     assert update == {
         "intent": intent,
         "intent_confidence": .95,
+        "ticket_requested": False,
         "trace": [
             {"node": "coref", "outcome": "passthrough"},
             {"node": "classify_intent", "outcome": intent},

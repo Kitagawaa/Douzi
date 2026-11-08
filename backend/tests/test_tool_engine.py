@@ -32,16 +32,16 @@ def tool_spec(tool_instance, **overrides) -> ToolSpec:
     return ToolSpec(**values)
 
 
-async def execute_one(tool_call) -> ToolRun:
-    runs = await execute_tool_calls([tool_call])
+async def execute_one(tool_call, *, specs) -> ToolRun:
+    runs = await execute_tool_calls([tool_call], specs=specs)
     assert len(runs) == 1
     return runs[0]
 
 
 @pytest.mark.anyio
-async def test_success_returns_structured_tool_run() -> None:
+async def test_success_returns_structured_tool_run(tool_specs) -> None:
     result = await execute_one(
-        call("query_order", {"order_id": "1001"}),
+        call("query_order", {"order_id": "1001"}), specs=tool_specs,
     )
 
     assert result.tool_call_id == "call_42"
@@ -55,8 +55,8 @@ async def test_success_returns_structured_tool_run() -> None:
 
 
 @pytest.mark.anyio
-async def test_unknown_tool_returns_safe_failure() -> None:
-    result = await execute_one(call("missing"))
+async def test_unknown_tool_returns_safe_failure(tool_specs) -> None:
+    result = await execute_one(call("missing"), specs=tool_specs)
 
     assert result.ok is False
     assert result.status == "error"
@@ -66,8 +66,17 @@ async def test_unknown_tool_returns_safe_failure() -> None:
 
 
 @pytest.mark.anyio
+async def test_missing_order_is_normal_no_record_result_without_retry(tool_specs):
+    result = await execute_one(call("query_order", {"order_id": "9999"}), specs=tool_specs)
+    assert result.ok and result.retry_count == 0
+    assert json.loads(result.tool_message.content) == {
+        "order_id": "9999", "found": False, "message": "未找到该模拟订单。", "is_mock": True,
+    }
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("failure", [ConnectionError, TimeoutError, ValueError])
-async def test_only_transient_failures_are_retried(monkeypatch, failure) -> None:
+async def test_only_transient_failures_are_retried(failure, tool_specs) -> None:
     attempts = []
 
     @tool
@@ -76,12 +85,9 @@ async def test_only_transient_failures_are_retried(monkeypatch, failure) -> None
         attempts.append(value)
         raise failure("private upstream details")
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda _: tool_spec(probe, max_retries=1),
-    )
+    tool_specs["probe"] = tool_spec(probe, max_retries=1)
 
-    result = await execute_one(call())
+    result = await execute_one(call(), specs=tool_specs)
 
     expected_retries = 1 if failure in (ConnectionError, TimeoutError) else 0
     assert len(attempts) == expected_retries + 1
@@ -91,7 +97,7 @@ async def test_only_transient_failures_are_retried(monkeypatch, failure) -> None
 
 
 @pytest.mark.anyio
-async def test_transient_failure_can_succeed_on_retry(monkeypatch) -> None:
+async def test_transient_failure_can_succeed_on_retry(tool_specs) -> None:
     attempts = []
 
     @tool
@@ -102,12 +108,9 @@ async def test_transient_failure_can_succeed_on_retry(monkeypatch) -> None:
             raise ConnectionError()
         return "成功"
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda _: tool_spec(probe),
-    )
+    tool_specs["probe"] = tool_spec(probe)
 
-    result = await execute_one(call())
+    result = await execute_one(call(), specs=tool_specs)
 
     assert result.ok is True
     assert result.retry_count == 1
@@ -116,7 +119,7 @@ async def test_transient_failure_can_succeed_on_retry(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_timeout_cancels_each_attempt(monkeypatch) -> None:
+async def test_timeout_cancels_each_attempt(tool_specs) -> None:
     cancelled = []
 
     @tool
@@ -128,12 +131,9 @@ async def test_timeout_cancels_each_attempt(monkeypatch) -> None:
             cancelled.append(True)
         return value
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda _: tool_spec(probe, timeout=0.01),
-    )
+    tool_specs["probe"] = tool_spec(probe, timeout=0.01)
 
-    result = await execute_one(call())
+    result = await execute_one(call(), specs=tool_specs)
 
     assert json.loads(result.tool_message.content)["error"]["code"] == "timeout"
     assert result.retry_count == 1
@@ -141,7 +141,7 @@ async def test_timeout_cancels_each_attempt(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_invalid_arguments_do_not_execute_or_retry(monkeypatch) -> None:
+async def test_invalid_arguments_do_not_execute_or_retry(tool_specs) -> None:
     attempts = []
 
     @tool
@@ -150,12 +150,9 @@ async def test_invalid_arguments_do_not_execute_or_retry(monkeypatch) -> None:
         attempts.append(value)
         return value
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda _: tool_spec(probe),
-    )
+    tool_specs["probe"] = tool_spec(probe)
 
-    result = await execute_one(call(args={"wrong": "x"}))
+    result = await execute_one(call(args={"wrong": "x"}), specs=tool_specs)
 
     assert json.loads(result.tool_message.content)["error"]["code"] == "invalid_arguments"
     assert result.retry_count == 0
@@ -163,23 +160,20 @@ async def test_invalid_arguments_do_not_execute_or_retry(monkeypatch) -> None:
 
 
 @pytest.mark.anyio
-async def test_cancellation_propagates(monkeypatch) -> None:
+async def test_cancellation_propagates(tool_specs) -> None:
     @tool
     async def probe(value: str) -> str:
         """Test query."""
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda _: tool_spec(probe),
-    )
+    tool_specs["probe"] = tool_spec(probe)
 
     with pytest.raises(asyncio.CancelledError):
-        await execute_one(call())
+        await execute_one(call(), specs=tool_specs)
 
 
 @pytest.mark.anyio
-async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch) -> None:
+async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch, tool_specs) -> None:
     tool_calls = [
         call("query_order", {"order_id": "1001"}) | {"id": "a"},
         call("query_product", {"product_name": "猫爬架"}) | {"id": "b"},
@@ -188,7 +182,7 @@ async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch) ->
     started: list[str] = []
     all_started = asyncio.Event()
 
-    async def fake_execute(tool_call) -> ToolRun:
+    async def fake_execute(tool_call, **kwargs) -> ToolRun:
         started.append(tool_call["id"])
         if len(started) == len(tool_calls):
             all_started.set()
@@ -210,7 +204,7 @@ async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch) ->
     monkeypatch.setattr("app.tools.engine._execute_tool_call", fake_execute)
 
     runs = await asyncio.wait_for(
-        execute_tool_calls(tool_calls),
+        execute_tool_calls(tool_calls, specs=tool_specs),
         timeout=0.5,
     )
 
@@ -219,23 +213,23 @@ async def test_read_tools_run_concurrently_and_keep_result_order(monkeypatch) ->
 
 
 @pytest.mark.anyio
-async def test_write_tool_separates_read_batches(monkeypatch) -> None:
+async def test_write_tool_separates_read_batches(monkeypatch, tool_specs) -> None:
     tool_calls = [
         call("read_a") | {"id": "a"},
         call("read_b") | {"id": "b"},
-        call("write") | {"id": "w"},
+        call("create_ticket", {"ticket_type": "咨询", "description": "问题"}) | {"id": "w"},
         call("read_c") | {"id": "c"},
     ]
     permissions = {
         "read_a": "read",
         "read_b": "read",
-        "write": "write",
+        "create_ticket": "write",
         "read_c": "read",
     }
     timeline: list[str] = []
     first_batch_started = asyncio.Event()
 
-    async def fake_execute(tool_call) -> ToolRun:
+    async def fake_execute(tool_call, **kwargs) -> ToolRun:
         call_id = tool_call["id"]
         timeline.append(f"start:{call_id}")
         if call_id == "b":
@@ -250,13 +244,12 @@ async def test_write_tool_separates_read_batches(monkeypatch) -> None:
         )
         return ToolRun(call_id, tool_call["name"], True, message, "success")
 
-    monkeypatch.setattr(
-        "app.tools.engine.get_tool_spec",
-        lambda name: SimpleNamespace(permission=permissions[name]),
-    )
+    tool_specs.update({name: SimpleNamespace(permission=value, source="builtin", mcp_server=None)
+                       for name, value in permissions.items() if value == "read"})
     monkeypatch.setattr("app.tools.engine._execute_tool_call", fake_execute)
+    monkeypatch.setattr("app.tools.engine.interrupt", lambda _: {"confirmed": True})
 
-    runs = await execute_tool_calls(tool_calls)
+    runs = await execute_tool_calls(tool_calls, specs=tool_specs, conversation_id=1, ticket_requested=True)
 
     assert timeline.index("start:w") > timeline.index("end:a")
     assert timeline.index("start:w") > timeline.index("end:b")

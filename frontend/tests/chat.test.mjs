@@ -94,3 +94,19 @@ test('resume surfaces an expired selection without creating acceptance', async (
     (event) => events.push(event)), /选单已过期/)
   assert.deepEqual(events, [])
 })
+
+test('rejects EOF after ticket acceptance without a final result', async (t) => {
+  const request = { user_id: 'u', conversation_id: 1, interrupt_id: 'ticket-1', confirmed: true }
+  mockStream(t, 'data: {"event":"ticket_decided","confirmed":true}\n\n', request)
+  const events = []
+  await assert.rejects(streamResume(request, (event) => events.push(event)), /结果尚未确认/)
+  assert.deepEqual(events, [{ event: 'ticket_decided', confirmed: true }])
+})
+
+test('rejects EOF after partial reply instead of marking it complete', async (t) => {
+  const request = { user_id: 'u', conversation_id: 1, message: '查询订单' }
+  mockStream(t, 'data: {"event":"delta","text":"订单"}\n\n', request)
+  const events = []
+  await assert.rejects(streamChat(request, (event) => events.push(event)), /结果尚未确认/)
+  assert.deepEqual(events, [{ event: 'delta', text: '订单' }])
+})

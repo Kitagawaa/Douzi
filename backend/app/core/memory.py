@@ -1,15 +1,24 @@
+import json
+from math import ceil
+
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.messages.utils import (
     count_tokens_approximately,
     trim_messages,
 )
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from app.common.config import settings
 
 
 def count_tokens(messages: list[BaseMessage], *, tools=None) -> int:
-    """统一按字符数除以 1.2 估算，并计入消息格式和工具定义的开销。"""
-    return count_tokens_approximately(messages, chars_per_token=1.2, tools=tools)
+    """按字符数估算消息和工具开销；中文保留原样，避免转义放大计数。"""
+    tokens = count_tokens_approximately(messages, chars_per_token=settings.chars_per_token)
+    if tools:
+        definitions = [convert_to_openai_tool(tool) for tool in tools]
+        text = json.dumps(definitions, ensure_ascii=False)
+        tokens += ceil(len(text) / settings.chars_per_token)
+    return tokens
 
 
 def trim_history(

@@ -38,15 +38,16 @@ class ConversationState(TypedDict):
     resolved_query: str
     intent: Intent | None
     intent_confidence: float | None  # 本轮意图判断的把握；None 表示尚未分类。
+    ticket_requested: NotRequired[bool]  # 建单追问期间保留，完成或取消后清除。
     route: Route | None
     order_id: str | None  # 本轮用户选中的模拟订单。
     order_data: dict | None  # 选单后取得的订单事实，不推测退款原因或商品状态。
     retrieval_result: RetrievalResult | None  # 本轮检索证据、分数与门槛，供证据闸和 Agent 使用。
     evidence_sufficient: bool | None  # None 表示尚未判断；业务类不经过此判断。
     agent_steps: int  # 本轮 Agent 模型调用次数，不是工具数量。
-    tokens_used: int  # Agent 累计输入与输出用量。
+    tokens_used: int  # 本轮 Agent 累计用量，仅统计，不作为停止条件。
     token_usage_estimated: bool  # 有任意一次缺失供应商 usage 时标记为估算。
-    agent_stop_reason: Literal["step_limit", "token_limit", "output_limit"] | None
+    agent_stop_reason: Literal["step_limit", "context_limit", "output_limit"] | None
     citations: list[Citation]  # 本轮来源快照，预检索与后续 FAQ 共用编号。
     answer: str
     suggested_actions: list[SuggestedAction]

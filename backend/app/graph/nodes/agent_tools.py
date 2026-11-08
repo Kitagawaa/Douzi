@@ -1,63 +1,64 @@
 """执行查询或提供工单表单入口，将结果交回 Agent，统一引用并记录弱证据问题。"""
 
-import json
 import logging
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.core.citations import prepare_citations
 from app.db import low_confidence_repository
 from app.graph.state import ConversationState
 from app.tools import engine
-from app.tools.engine import ToolRun
-from app.tools.registry import get_tool_spec
+from app.tools.registry import ToolSpec
 
 
 logger = logging.getLogger(__name__)
 
 
-async def agent_tools(state: ConversationState) -> dict:
+async def agent_tools(state: ConversationState, *, specs: dict[str, ToolSpec]) -> dict:
     message = state["messages"][-1]
     if not isinstance(message, AIMessage) or not message.tool_calls:
         raise ValueError("请先准备模型工具申请。")
     calls = message.tool_calls
-    ids = [call["id"] for call in calls]
-    if any(not call_id for call_id in ids) or len(set(ids)) != len(ids):
+    call_ids = [call["id"] for call in calls]
+    if any(not call_id for call_id in call_ids) or len(set(call_ids)) != len(call_ids):
         raise ValueError("工具调用 ID 不能为空或重复。")
 
-    allowed = []
-    by_id = {}
+    denied_calls = {}
+    # 工单入口先检查订单和政策依据，其余工具按本轮权限放行。
     result = state["retrieval_result"]
-    has_evidence = bool(state["citations"] or (result is not None and result.status == "matched" and result.hits))
+    has_evidence = bool(
+        state["citations"]
+        or (result is not None and result.status == "matched" and result.hits)
+    )
     ticket_allowed = (
         state["intent"] in ("退款退货", "售后") and state["order_data"]
         and has_evidence
     )
     for call in calls:
-        spec = get_tool_spec(call["name"])
-        if (spec is not None and spec.permission == "read"
-                and (call["name"] != "create_ticket" or ticket_allowed)):
-            allowed.append(call)
+        spec = specs.get(call["name"])
+        if spec is None:
+            # 未知工具交给引擎返回错误并记录，不能误标成权限拒绝。
             continue
-        code = "unknown_tool" if spec is None else "tool_not_allowed"
-        reason = ("订单或政策证据不足，暂不提供工单入口。" if call["name"] == "create_ticket"
-                  else "该工具不在允许的调用范围内。")
-        tool_message = ToolMessage(
-            content=json.dumps({"ok": False, "error": {"code": code, "message": reason}}, ensure_ascii=False),
-            name=call["name"], tool_call_id=call["id"], status="error",
-        )
-        by_id[call["id"]] = ToolRun(call["id"], call["name"], False, tool_message, "error")
+        if ((spec.permission != "read" and call["name"] != "create_ticket")
+                or (call["name"] == "show_ticket_form" and not ticket_allowed)):
+            denied_calls[call["id"]] = (
+                "订单或政策证据不足，暂不提供工单入口。" if call["name"] == "show_ticket_form"
+                else "该工具不在允许的调用范围内。"
+            )
 
-    for run in await engine.execute_tool_calls(allowed):
-        by_id[run.tool_call_id] = run
-    # 按申请顺序回填，包含被拒绝的申请；引用编号沿用之前各轮的快照。
-    runs, citations = prepare_citations([by_id[call_id] for call_id in ids], existing=state["citations"])
+    # 全部调用交给引擎，统一执行或拒绝，并保存审计后按原顺序返回。
+    runs = await engine.execute_tool_calls(
+        calls, specs=specs, conversation_id=state["conversation_id"], denied_calls=denied_calls,
+        ticket_requested=state.get("ticket_requested", False),
+    )
+    runs, citations = prepare_citations(runs, existing=state["citations"])
+    # 将工具结果转换为前端入口，并记录 FAQ 的弱证据问题。
     actions = list(state["suggested_actions"])
     for run in runs:
         if run.name == "transfer_human" and run.ok:
             if not any(action["type"] == "transfer_human" for action in actions):
                 actions.append({"type": "transfer_human"})
-        if run.name == "create_ticket" and run.ok:
+        if run.name == "show_ticket_form" and run.ok:
             # 订单和诉求直接取本轮状态，模型只决定是否提供入口。
             actions = [action for action in actions if action["type"] != "create_ticket"]
             actions.append({"type": "create_ticket", "draft": {
@@ -82,6 +83,9 @@ async def agent_tools(state: ConversationState) -> dict:
                 state["conversation_id"], type(exc).__name__,
             )
     return {
+        **({"ticket_requested": False} if any(
+            run.name == "create_ticket" and run.error_code != "invalid_arguments" for run in runs
+        ) else {}),
         "messages": [run.tool_message for run in runs],
         "citations": citations,
         "suggested_actions": actions,

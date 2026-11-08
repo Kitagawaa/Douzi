@@ -12,6 +12,19 @@ def test_trim_history_counts_chinese_at_1_2_characters_per_token() -> None:
     assert memory.trim_history([message], max_tokens=50) == []
 
 
+def test_tool_estimate_counts_chinese_characters_without_unicode_expansion():
+    chinese = {"type": "function", "function": {
+        "name": "lookup", "description": "中" * 120,
+        "parameters": {"type": "object", "properties": {}},
+    }}
+    english = {"type": "function", "function": {
+        "name": "lookup", "description": "x" * 120,
+        "parameters": {"type": "object", "properties": {}},
+    }}
+    assert memory.count_tokens([], tools=[chinese]) == memory.count_tokens([], tools=[english])
+    assert memory.count_tokens([], tools=[chinese]) >= 100
+
+
 def test_trim_history_keeps_recent_complete_message() -> None:
     latest_message = HumanMessage("这是最近的问题")
     messages = [
