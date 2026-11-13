@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -110,6 +111,8 @@ class Message(Base):
     tool_calls: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     # tool 消息对应的工具调用编号
     tool_call_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reply_context: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), comment="最终答复对应的用户消息编号和当轮召回快照")
     # 创建时间
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -217,12 +220,50 @@ class QaExtractionStaging(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), comment='抽取写入时间')
 
 
+class ReviewQueue(Base):
+    """归并后的知识缺口，一行对应一个审核项。"""
+
+    __tablename__ = "review_queue"
+    __table_args__ = (
+        CheckConstraint("review_status IN ('待审', '通过', '驳回')", name="ck_review_queue_status"),
+        Index("idx_review_queue_status", "review_status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    normalized_question: Mapped[str] = mapped_column(String(512))
+    ai_suggested_answer: Mapped[str | None] = mapped_column(Text)
+    occurrence_count: Mapped[int] = mapped_column(Integer, server_default="1")
+    review_status: Mapped[str] = mapped_column(String(8), server_default="待审")
+    approved_answer: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class EvalRun(Base):
+    """一轮已完成的知识问答评估。"""
+
+    __tablename__ = "eval_runs"
+    __table_args__ = (
+        CheckConstraint("triggered_by IN ('定时', '手动')", name="ck_eval_runs_triggered_by"),
+        Index("idx_eval_runs_created_at", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    triggered_by: Mapped[str] = mapped_column(String(8), server_default="定时")
+    dataset_size: Mapped[int] = mapped_column(Integer)
+    metrics: Mapped[dict[str, float]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class LowConfidenceQuestion(Base):
     """检索证据不足的事件记录，供后续排查知识缺口或门槛误拒。"""
 
     __tablename__ = "low_confidence_questions"
     __table_args__ = (
         Index("idx_low_confidence_created_at", "created_at"),
+        Index("idx_low_confidence_matched_review_id", "matched_review_id"),
+        UniqueConstraint("answer_message_id", name="uk_lcq_answer_message"),
         {"comment": "检索低置信度问题池"},
     )
 
@@ -232,12 +273,18 @@ class LowConfidenceQuestion(Base):
     raw_question: Mapped[str] = mapped_column(Text, comment="用户原话")
     source: Mapped[str] = mapped_column(
         String(32), server_default="retrieval_low_conf", comment="入池入口")
+    answer_message_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("messages.id", ondelete="SET NULL", name="fk_lcq_answer_message"),
+        comment="用户点踩的答复编号，同一答复只记一次")
     reason: Mapped[str] = mapped_column(Text, comment="无命中或分数低于门槛的原因")
     top_score: Mapped[float | None] = mapped_column(Double, comment="最高精排分，无命中为 NULL")
-    threshold: Mapped[float] = mapped_column(Double, comment="当次实际门槛，由调用方显式记录")
-    # 保存当时的原文与得分；无命中使用空列表，不随知识库更新而变化。
-    retrieved_chunks: Mapped[list] = mapped_column(
+    threshold: Mapped[float | None] = mapped_column(Double, comment="当次实际门槛，用户反馈为空")
+    # 未检索或旧快照缺失用空值，已检索无可用证据用空列表。
+    retrieved_chunks: Mapped[list | None] = mapped_column(
         JSONB(none_as_null=True), server_default=text("'[]'::jsonb"), comment="当次召回证据快照")
+    matched_review_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("review_queue.id", ondelete="SET NULL", name="fk_lcq_review"),
+        comment="原话归并到的审核项，空值表示尚未处理")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), comment="入池时间")
 

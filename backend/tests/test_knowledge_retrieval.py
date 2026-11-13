@@ -329,7 +329,7 @@ async def test_empty_or_invalid_expansion_uses_original_question(monkeypatch, gr
     result = await retrieval.search_knowledge_with_expansion(' 邮费怎么算？ ', top_k=2, model=graph_model)
 
     assert result is expected
-    search.assert_awaited_once_with('邮费怎么算？', 2, bm25_text=None)
+    search.assert_awaited_once_with('邮费怎么算？', 2, bm25_text=None, threshold=None)
 
 
 @pytest.mark.anyio
@@ -342,7 +342,7 @@ async def test_expansion_timeout_falls_back_without_waiting_for_model(monkeypatc
     await retrieval.search_knowledge_with_expansion('邮费', model=graph_model)
 
     assert graph_responses['started'].is_set()
-    search.assert_awaited_once_with('邮费', 10, bm25_text=None)
+    search.assert_awaited_once_with('邮费', 10, bm25_text=None, threshold=None)
 
 
 @pytest.mark.anyio
@@ -353,7 +353,7 @@ async def test_expansion_connection_failure_falls_back(monkeypatch, graph_model,
 
     await retrieval.search_knowledge_with_expansion('邮费', model=graph_model)
 
-    search.assert_awaited_once_with('邮费', 10, bm25_text=None)
+    search.assert_awaited_once_with('邮费', 10, bm25_text=None, threshold=None)
 
 
 @pytest.mark.anyio
@@ -394,7 +394,7 @@ async def test_expansion_uses_configured_model_when_not_supplied(monkeypatch, gr
     search = AsyncMock(return_value=retrieval.RetrievalResult([], 'no_hit', None, .3, []))
     monkeypatch.setattr(retrieval, 'search_knowledge_result', search)
     await retrieval.search_knowledge_with_expansion('运费')
-    search.assert_awaited_once_with('运费', 10, bm25_text='运费 邮费')
+    search.assert_awaited_once_with('运费', 10, bm25_text='运费 邮费', threshold=None)
 
 
 @pytest.mark.anyio
@@ -406,7 +406,7 @@ async def test_expansion_does_not_append_generated_numbers_or_model_names(monkey
 
     await retrieval.search_knowledge_with_expansion(question, model=graph_model)
 
-    search.assert_awaited_once_with(question, 10, bm25_text=question + ' 无线网络')
+    search.assert_awaited_once_with(question, 10, bm25_text=question + ' 无线网络', threshold=None)
 
 
 @pytest.mark.anyio

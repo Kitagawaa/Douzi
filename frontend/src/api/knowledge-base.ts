@@ -1,4 +1,4 @@
-import type { ApprovalResult, CandidateReviewAction, SourceConversation, HistoryQuery, ExtractionResult, CandidateStatus, MiningCandidateList, FileChunks, KnowledgeFile, KnowledgeSearchResult, KnowledgeStatus, UploadResult, VectorStoreAudit, VectorStoreStatus, VectorizeResult } from '../types/knowledge-base'
+import type { ApprovalResult, CandidateReviewAction, EvalRun, SourceConversation, HistoryQuery, ExtractionResult, CandidateStatus, MiningCandidateList, FileChunks, KnowledgeFile, KnowledgeSearchResult, KnowledgeStatus, UploadResult, VectorStoreAudit, VectorStoreStatus, VectorizeResult } from '../types/knowledge-base'
 
 async function readResponse<T>(response: Response, fallback = '知识库数据加载失败，请稍后重试。'): Promise<T> {
   if (!response.ok) {
@@ -11,6 +11,23 @@ async function readResponse<T>(response: Response, fallback = '知识库数据�
 export async function getKnowledgeStatus(signal?: AbortSignal): Promise<KnowledgeStatus> {
   const response = await fetch('/api/kb/status', { signal })
   return readResponse<KnowledgeStatus>(response, '知识库状态读取失败，请稍后重试。')
+}
+
+export async function getEvalRuns(signal?: AbortSignal): Promise<EvalRun[]> {
+  return readResponse<EvalRun[]>(await fetch('/api/kb/eval-runs', { signal }), '评估结果读取失败，请刷新重试。')
+}
+
+type EvalStatus = 'idle' | 'running' | 'completed' | 'failed'
+
+export async function getEvalStatus(signal: AbortSignal): Promise<EvalStatus> {
+  const response = await fetch('/api/kb/eval-runs/status', { signal })
+  return (await readResponse<{ status: EvalStatus }>(response, '评估状态读取失败。')).status
+}
+
+export async function startEvalRun(): Promise<void> {
+  const response = await fetch('/api/kb/eval-runs', { method: 'POST' })
+  // 另一个页面已启动时，当前页面也可以直接查看进度。
+  if (response.status !== 409) await readResponse(response, '评估启动失败，请重试。')
 }
 
 export async function getVectorStoreStatus(signal?: AbortSignal): Promise<VectorStoreStatus> {

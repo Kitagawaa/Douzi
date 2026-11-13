@@ -65,34 +65,67 @@ def coverage_score(result: prompts.Coverage, points: list[str]) -> float:
     return sum(p.covered for p in result.points) / len(points)
 
 
+def make_model(name: str) -> ChatOpenAI:
+    """创建生成答案或评分用的评估模型。"""
+    return ChatOpenAI(api_key=settings.chat_api_key, base_url=settings.chat_base_url,
+        model=name, temperature=0, timeout=60, max_retries=0)
+
+
+async def call_with_retry(factory):
+    """外部调用失败时短暂等待，再试一次。"""
+    for attempt in range(2):
+        try:
+            return await asyncio.wait_for(factory(), timeout=60)
+        except Exception:
+            if attempt:
+                raise
+            await asyncio.sleep(.5)
+
+
 class Evaluator:
-    def __init__(self, model, judge, metadata: dict, checkpoint: Path):
+    def __init__(self, model, judge, metadata: dict | None = None, checkpoint: Path | None = None,
+                 *, judge_method: str = 'function_calling'):
+        metadata = {} if metadata is None else metadata
         self.model, self.judge, self.metadata = model, judge, metadata
+        self.judge_method = judge_method
         self.path = checkpoint
         self.cache = {'metadata': metadata, 'entries': {}, 'tools': {}}
-        if checkpoint.exists():
+        if checkpoint is not None and checkpoint.exists():
             self.cache = json.loads(checkpoint.read_text())
             if self.cache['metadata'] != metadata:
                 raise ValueError('检查点配置或输入已变化，请使用新的输出路径。')
 
     def save(self):
+        if self.path is None:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix('.tmp')
         temporary.write_text(json.dumps(self.cache, ensure_ascii=False, indent=2)+'\n')
         temporary.replace(self.path)
 
-    async def call(self, factory):
-        for attempt in range(2):
-            try:
-                return await asyncio.wait_for(factory(), timeout=60)
-            except Exception:
-                if attempt:
-                    raise
-                await asyncio.sleep(.5)
-
     async def judge_result(self, schema, system: str, payload: dict):
-        chain = self.judge.with_structured_output(schema, method='function_calling')
-        return await self.call(lambda: chain.ainvoke(prompts.judge_messages(system, payload)))
+        chain = self.judge.with_structured_output(schema, method=self.judge_method, stream=False)
+        messages = prompts.judge_messages(system, payload)
+
+        async def score():
+            result = await chain.ainvoke(messages)
+            if result is None:
+                raise ValueError('裁判未返回评估结果。')
+            return result
+
+        return await call_with_retry(score)
+
+    async def generate_answer(self, question: str, evidence: list[dict]) -> str:
+        """用本题检索到的证据生成待评分答案。"""
+        response = await call_with_retry(lambda: self.model.ainvoke(prompts.answer_messages(question, evidence)))
+        if not isinstance(response.content, str) or not response.content.strip():
+            raise ValueError('生成答案为空或不是文本。')
+        return response.content
+
+    async def judge_faithfulness(self, question: str, evidence: list[dict], answer: str) -> prompts.Faithfulness:
+        """用生成时的同一份证据核对答案中的事实。"""
+        return await self.judge_result(prompts.Faithfulness, prompts.FAITH_SYSTEM,
+            dict(question=question, evidence=evidence, answer=answer))
 
     async def evaluate(self, sample: dict, strategy: str, hits: list[dict], *, tool_output=None) -> dict:
         evidence = prepare_evidence(hits, arrange=tool_output is None)
@@ -106,11 +139,7 @@ class Evaluator:
         stage = 'generation'
         try:
             if row['answer'] is None:
-                response = await self.call(lambda: self.model.ainvoke(
-                    prompts.answer_messages(sample['question'], evidence)))
-                if not isinstance(response.content, str) or not response.content.strip():
-                    raise ValueError('生成答案为空或不是文本。')
-                row['answer'] = response.content
+                row['answer'] = await self.generate_answer(sample['question'], evidence)
                 self.save()
             if sample['should_refuse']:
                 stage = 'refusal'
@@ -128,8 +157,7 @@ class Evaluator:
                     self.save()
                 stage = 'faithfulness'
                 if strategy == 'hybrid_rerank' and row['faithfulness'] is None:
-                    result = await self.judge_result(prompts.Faithfulness, prompts.FAITH_SYSTEM,
-                        dict(question=sample['question'], evidence=evidence, answer=row['answer']))
+                    result = await self.judge_faithfulness(sample['question'], evidence, row['answer'])
                     row['faithfulness'] = result.model_dump()
                     self.save()
         except Exception as exc:
@@ -142,7 +170,7 @@ class Evaluator:
         try:
             # 工具成功结果也保存；裁判失败重跑时不能悄悄换一份证据。
             if key not in self.cache['tools']:
-                self.cache['tools'][key] = await self.call(lambda: query_faq.ainvoke({'keyword': sample['question']}))
+                self.cache['tools'][key] = await call_with_retry(lambda: query_faq.ainvoke({'keyword': sample['question']}))
                 self.save()
             output = self.cache['tools'][key]
             if not isinstance(output.get('hits'), list):
@@ -262,10 +290,8 @@ def main():
             ('embed_model', 'embed_dimensions', 'rerank_model')},
             'retrieval_recall_k': retrieval.RECALL_K, 'retrieval_fusion_k': retrieval.FUSION_K,
             'retrieval_rrf_k': retrieval.RRF_K})
-    model = ChatOpenAI(api_key=settings.chat_api_key, base_url=settings.chat_base_url,
-        model=settings.chat_model, temperature=0, timeout=60, max_retries=0)
-    judge = ChatOpenAI(api_key=settings.chat_api_key, base_url=settings.chat_base_url,
-        model=args.judge_model, temperature=0, timeout=60, max_retries=0)
+    model = make_model(settings.chat_model)
+    judge = make_model(args.judge_model)
     evaluator = Evaluator(model, judge, metadata, args.output.with_suffix('.checkpoint.json'))
     report = asyncio.run(run(selected, snapshot, evaluator, concurrency=args.concurrency, output=args.output))
     print(f'报告：{args.output}')

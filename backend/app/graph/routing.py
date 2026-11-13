@@ -33,6 +33,17 @@ def route_by_intent(state: ConversationState) -> Route:
     return INTENT_TO_ROUTE[intent]
 
 
+def route_after_classification(state: ConversationState) -> str:
+    """订单和物流查询需要选择或展示订单时，进入共用的订单节点。"""
+    route = route_by_intent(state)
+    if route == "refund_flow" or (
+        state["intent"] in ("订单", "物流") and not state.get("ticket_requested")
+        and state.get("order_query") in ("select", "list")
+    ):
+        return "fetch_order"
+    return route
+
+
 def route_by_confidence(state: ConversationState) -> Literal["agent", "fallback"]:
     """知识证据充足时交给 Agent，不足时选择固定兜底。"""
     sufficient = state["evidence_sufficient"]

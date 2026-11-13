@@ -5,12 +5,12 @@ from contextlib import aclosing
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.core.llm import get_chat_model
-from app.db import conversation_repository
-from app.schemas.chat import ChatRequest, ConversationMessage, ConversationPreview, ResumeRequest
+from app.db import conversation_repository, low_confidence_repository
+from app.schemas.chat import ChatRequest, ConversationMessage, ConversationPreview, FeedbackRequest, ResumeRequest
 from app.services.chat import ChatStateError, stream_chat, stream_resume
 
 
@@ -50,6 +50,25 @@ async def chat(
 @router.post("/chat/resume")
 async def resume_chat(req: ResumeRequest, model: BaseChatModel = Depends(get_chat_model)):
     return _stream_response(stream_resume(**req.model_dump(), model=model))
+
+
+@router.post("/chat/feedback", status_code=204)
+async def submit_feedback(req: FeedbackRequest) -> Response:
+    """将被点踩答复对应的用户原话和召回快照写入问题池。"""
+    pair = await conversation_repository.get_answer_for_feedback(req.user_id, req.message_id)
+    if pair is None:
+        raise HTTPException(status_code=404, detail="找不到可反馈的答复。")
+    answer, question = pair
+    chunks = answer.reply_context["retrieved_chunks"] if answer.reply_context is not None else None
+    reason = "用户反馈未解决"
+    if answer.reply_context is None:
+        reason += "（历史回复缺少召回快照）"
+    await low_confidence_repository.add_question(
+        conversation_id=answer.conversation_id, raw_question=question.content,
+        source="user_feedback", reason=reason, answer_message_id=answer.id,
+        top_score=chunks[0]["score"] if chunks else None, threshold=None, retrieved_chunks=chunks,
+    )
+    return Response(status_code=204)
 
 
 def _stream_response(events):

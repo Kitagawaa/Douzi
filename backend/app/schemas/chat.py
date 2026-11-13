@@ -23,6 +23,13 @@ class ResumeRequest(BaseModel):
     confirmed: bool | None = Field(default=None, strict=True)
 
 
+class FeedbackRequest(BaseModel):
+    """提交一条最终答复的点踩反馈。"""
+
+    user_id: str = Field(min_length=1, max_length=64)
+    message_id: int = Field(gt=0, le=9223372036854775807, strict=True)
+
+
 class ConversationPreview(BaseModel):
     id: int
     preview: str | None

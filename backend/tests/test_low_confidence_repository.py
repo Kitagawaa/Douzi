@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.common.config import settings
 from app.db import session as database
-from app.db.models import LowConfidenceQuestion
+from app.db.models import LowConfidenceQuestion, ReviewQueue
 
 
 @pytest.fixture
@@ -26,7 +26,9 @@ async def isolated_database(anyio_backend, monkeypatch):
             await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
             await connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
             await connection.execute(text('CREATE TABLE conversations (id BIGINT PRIMARY KEY)'))
+            await connection.execute(text('CREATE TABLE messages (id BIGINT PRIMARY KEY)'))
             await connection.execute(text('INSERT INTO conversations VALUES (1)'))
+            await connection.run_sync(ReviewQueue.__table__.create)
             await connection.run_sync(LowConfidenceQuestion.__table__.create)
         monkeypatch.setattr(database, 'async_session', async_sessionmaker(engine, expire_on_commit=False))
         yield engine

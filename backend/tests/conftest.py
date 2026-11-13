@@ -55,7 +55,8 @@ def graph_responses():
 async def graph_model(graph_responses, mcp_discovery):
     # 只替换 HTTP 边界，保留模型适配器、工具 schema、解析与 usage 行为。
     async def handle(request):
-        graph_responses["requests"].append(json.loads(request.content))
+        payload = json.loads(request.content)
+        graph_responses["requests"].append(payload)
         if "pause" in graph_responses:
             graph_responses["started"].set()
             await graph_responses["pause"].wait()
@@ -64,6 +65,15 @@ async def graph_model(graph_responses, mcp_discovery):
         if graph_responses["status"] != 200:
             return httpx.Response(graph_responses["status"], json={"error": {"message": "service error"}})
         item = dict(graph_responses["items"].pop(0))
+        if payload.get("response_format", {}).get("json_schema", {}).get("name") == "IntentClassification":
+            try:
+                classification = json.loads(item.get("content") or "")
+            except json.JSONDecodeError:
+                pass
+            else:
+                if isinstance(classification, dict) and "intent" in classification:
+                    classification.setdefault("order_query", "direct")
+                    item["content"] = json.dumps(classification, ensure_ascii=False)
         reason = item.pop("finish_reason", "tool_calls" if item.get("tool_calls") else "stop")
         usage = item.pop("usage", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
         chunks = item.pop("chunks", None)

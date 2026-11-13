@@ -149,9 +149,9 @@ async def test_tool_execution_cancellation_propagates(monkeypatch, tool_specs):
 
 @pytest.mark.anyio
 async def test_faq_round_continues_existing_citations_and_keeps_artifact(monkeypatch, tool_specs):
-    hit = {"id": 7, "source_file": "规则.md", "section_path": "配送", "questions": "运费", "answer": "新快照"}
+    hit = {"id": 7, "source_file": "规则.md", "section_path": "配送", "questions": "运费", "answer": "新快照", "score": .9}
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult(
-        [hit, {**hit, "id": 9}], "matched", .9, .3, [],
+        [hit, {**hit, "id": 9}], "matched", .9, .3, [hit, {**hit, "id": 9}],
     )))
     state = tool_state([call("query_faq", {"keyword": "运费"}, "faq")])
     state["citations"] = [{"n": 1, "chunk_id": 7, "source_file": "规则.md", "section_path": "配送", "question": "运费", "answer": "首次快照"}]
@@ -161,7 +161,9 @@ async def test_faq_round_continues_existing_citations_and_keeps_artifact(monkeyp
 
     assert [(c["n"], c["chunk_id"], c["answer"]) for c in update["citations"]] == [(1, 7, "首次快照"), (2, 9, "新快照")]
     assert json.loads(update["messages"][0].content)["hits"] == update["citations"]
-    assert update["messages"][0].artifact is None
+    assert [(chunk["chunk_id"], chunk["score"]) for chunk in update["messages"][0].artifact["retrieved_chunks"]] == [
+        (7, .9), (9, .9),
+    ]
     assert state == before
 
 

@@ -7,12 +7,13 @@ from datetime import UTC, datetime
 from typing import Literal, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command
 
 from app.common.config import settings
+from app.core import tracing
 from app.core.citations import Citation
 from app.core.memory import (
     count_tokens,
@@ -46,6 +47,7 @@ class ChatEvent(TypedDict, total=False):
 
     event: Literal["conversation", "tool", "citations", "delta", "actions", "done", "interrupt", "order_selected", "ticket_decided"]
     conversation_id: int
+    message_id: int
     name: str
     label: str
     text: str
@@ -85,6 +87,33 @@ def _to_chat_history(messages: list[Message]) -> list[HumanMessage | AIMessage]:
         elif message.role == "assistant" and message.content and not message.tool_calls:
             history.append(AIMessage(message.content, id=f"db-{message.id}"))
     return history
+
+
+def _reply_context(state: dict, turn_id: int) -> dict:
+    """保存答复对应的原始消息和本轮前十条精排证据。"""
+    result = state.get("retrieval_result")
+    chunks = result.snapshot() if result is not None else None
+    messages = state.get("messages", [])
+    original_id = f"db-{turn_id}"
+    start = next((i for i, message in enumerate(messages) if message.id == original_id), len(messages))
+    for message in messages[start + 1:]:
+        if not isinstance(message, ToolMessage) or message.name != "query_faq":
+            continue
+        # FAQ 的证据在后端 artifact 中，低分和无命中沿用现有诊断。
+        artifact = message.artifact or {}
+        snapshot = artifact.get("low_confidence", artifact).get("retrieved_chunks")
+        if snapshot is None:
+            continue
+        if chunks is None:
+            chunks = []
+        chunks.extend(snapshot)
+    if chunks:
+        chunks.sort(key=lambda chunk: chunk["score"] if chunk["score"] is not None else float("-inf"), reverse=True)
+        unique = {}
+        for chunk in chunks:
+            unique.setdefault(chunk["chunk_id"], chunk)
+        chunks = list(unique.values())[:10]
+    return {"turn_id": turn_id, "retrieved_chunks": chunks}
 
 
 async def _settle_context(conversation_id, graph, config, model, answer_id):
@@ -181,6 +210,7 @@ async def stream_chat(
         saved_message = await conversation_repository.add_message(conversation.id, "user", message)
         # 入库后把消息主键带进 State，后续可据此定位历史边界。
         state["messages"][-1].id = f"db-{saved_message.id}"
+        state["turn_id"] = saved_message.id
         async with aclosing(_stream_turn(conversation.id, state, graph, config, model, specs=specs)) as events:
             async for event in events:
                 yield event
@@ -247,9 +277,11 @@ async def _stream_turn(conversation_id, state, graph, config, model, *, specs, r
         # 收集本次展示的文字，结束后统一保存为助手消息。
         answer_parts = []
         # 内部事件只用于保存审计与答案，其余事件沿用现有 SSE 协议。
-        async with asyncio.timeout(settings.chat_run_timeout), aclosing(
-            stream_graph(state, graph=graph, config=config, resume=resume, specs=specs),
-        ) as events:
+        async with (
+            tracing.chat_trace(state, resumed=resume is not None) as span,
+            asyncio.timeout(settings.chat_run_timeout),
+            aclosing(stream_graph(state, graph=graph, config=config, resume=resume, specs=specs)) as events,
+        ):
             async for event in events:
                 kind = event["event"]
                 if kind == "assistant_tool_calls":
@@ -266,23 +298,31 @@ async def _stream_turn(conversation_id, state, graph, config, model, *, specs, r
                     )
                 elif kind == "answer":
                     # 图成功结束才保存完整答案；保存失败时不会继续发送 done。
+                    final_state = (await graph.aget_state(config)).values
                     saved_answer = await conversation_repository.add_message(
                         conversation_id, "assistant", "".join(answer_parts),
+                        reply_context=_reply_context(final_state, state["turn_id"]),
                     )
                     answer_id = saved_answer.id
                 else:
                     if kind == "done":
                         completed = True
-                        if answer_id is not None and conversation_id not in _context_tasks:
-                            _context_tasks[conversation_id] = asyncio.create_task(
-                                _settle_context(conversation_id, graph, config, model, answer_id),
-                            )
-                    if kind == "interrupt":
+                        event = {"event": "done", "message_id": answer_id}
+                        if span is not None:
+                            span.update(metadata={"status": "success"})
+                    elif kind == "interrupt":
                         paused = True
-                    if kind == "delta":
+                        if span is not None:
+                            span.update(metadata={"status": "paused"})
+                    elif kind == "delta":
                         answer_parts.append(event["text"])
                     yield event
     finally:
+        # 后台摘要在本次追踪结束后启动，单独核算。
+        if completed and answer_id is not None and conversation_id not in _context_tasks:
+            _context_tasks[conversation_id] = asyncio.create_task(
+                _settle_context(conversation_id, graph, config, model, answer_id),
+            )
         # 正常暂停保留检查点；其余失败或断连清理半轮状态，下次从消息表回载。
         if not completed and not paused:
             await checkpointer.adelete_thread(config["configurable"]["thread_id"])

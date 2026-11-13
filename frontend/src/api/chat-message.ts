@@ -21,7 +21,7 @@ export function applyChatEvent(message: ChatMessage, event: ChatStreamEvent): Ch
   }
   if (event.event === 'citations') return { ...message, citations: event.items }
   if (event.event === 'actions') return { ...message, actions: event.items }
-  if (event.event === 'done') return { ...message, isComplete: true }
+  if (event.event === 'done') return { ...message, isComplete: true, savedMessageId: event.message_id }
   if (event.event === 'delta') return { ...message, content: message.content + event.text }
   return message
 }

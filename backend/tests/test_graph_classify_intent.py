@@ -24,7 +24,7 @@ def anyio_backend():
 
 @pytest.fixture
 def response():
-    return {"content": '{"intent":"物流","confidence":0.95}', "status": 200, "error": None, "requests": []}
+    return {"content": '{"intent":"物流","confidence":0.95,"order_query":"direct"}', "status": 200, "error": None, "requests": []}
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def question_state(message="它到哪了？", history=()):
     ("订单", "business"), ("售后", "refund_flow"), ("投诉", "complaint"), ("人工", "complaint"), ("闲聊", "chitchat"), ("其他", "chitchat"),
 ])
 async def test_structured_intents_feed_existing_routing(model, response, intent, expected_route):
-    response["content"] = json.dumps({"intent": intent, "confidence": .95}, ensure_ascii=False)
+    response["content"] = json.dumps({"intent": intent, "confidence": .95, "order_query": "direct"}, ensure_ascii=False)
     state = question_state()
     before = deepcopy(state)
 
@@ -76,6 +76,7 @@ async def test_structured_intents_feed_existing_routing(model, response, intent,
         "intent": intent,
         "intent_confidence": .95,
         "ticket_requested": False,
+        "order_query": "direct",
         "trace": [
             {"node": "coref", "outcome": "passthrough"},
             {"node": "classify_intent", "outcome": intent},
@@ -145,6 +146,7 @@ async def test_classifier_limits_history_without_truncating_current_question(mod
     ("这不是JSON", ValidationError), ("{}", ValidationError),
     ('{"intent":"未知类别","confidence":0.95}', ValidationError),
     ('{"intent":"物流"}', ValidationError),
+    ('{"intent":"物流","confidence":0.95,"ticket_requested":false}', ValidationError),
     ('{"intent":"物流","answer":"不应回答","confidence":0.95}', ValidationError),
     (None, ValueError),
 ])
@@ -212,7 +214,7 @@ async def test_classifier_rejects_unprepared_question_before_model_call(model, r
 @pytest.mark.anyio
 @pytest.mark.parametrize("confidence", [0, .45, 1])
 async def test_other_intent_preserves_model_confidence(model, response, confidence):
-    response["content"] = json.dumps({"intent": "其他", "confidence": confidence})
+    response["content"] = json.dumps({"intent": "其他", "confidence": confidence, "order_query": "direct"})
     state = question_state("帮我写个排序程序")
     update = await classify_intent(state, model=model)
     assert update["intent"] == "其他"
@@ -224,7 +226,7 @@ async def test_other_intent_preserves_model_confidence(model, response, confiden
 @pytest.mark.anyio
 @pytest.mark.parametrize("confidence", [-.1, 1.1, "0.9", True, None])
 async def test_invalid_confidence_propagates_without_state_update(model, response, confidence):
-    response["content"] = json.dumps({"intent": "订单", "confidence": confidence})
+    response["content"] = json.dumps({"intent": "订单", "confidence": confidence, "order_query": "direct"})
     state = question_state()
     before = deepcopy(state)
     with pytest.raises(ValidationError):
@@ -241,7 +243,7 @@ async def test_invalid_confidence_propagates_without_state_update(model, respons
 async def test_classification_routes_to_fixed_reply_with_history_preserved(
     model, response, question, intent, expected_route, expected_actions,
 ):
-    response["content"] = json.dumps({"intent": intent, "confidence": .95}, ensure_ascii=False)
+    response["content"] = json.dumps({"intent": intent, "confidence": .95, "order_query": "direct"}, ensure_ascii=False)
     state = question_state(message=question, history=[HumanMessage("查订单"), AIMessage("请提供订单号")])
     state.update(await classify_intent(state, model=model))
 

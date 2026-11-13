@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     chat_run_timeout: float = Field(default=90, gt=0)  # 单次聊天处理秒数，不含等待用户确认。
     coref_timeout: float = Field(default=30, gt=0)  # 指代补全请求的超时秒数。
     summary_timeout: float = Field(default=30, gt=0)  # 历史摘要请求的超时秒数。
+
+    # 三项齐备时才向自托管 Langfuse 发送追踪数据。
+    langfuse_base_url: str = ""
+    langfuse_public_key: str = Field(default="", repr=False)
+    langfuse_secret_key: str = Field(default="", repr=False)
     # Embedding 与聊天模型使用同一个硅基流动账号和 chat_api_key。
     embed_base_url: str = "https://api.siliconflow.cn/v1"
     embed_model: str = "Qwen/Qwen3-Embedding-0.6B"

@@ -9,6 +9,10 @@ from app.graph.state import ConversationState
 from app.knowledge_base import retrieval
 
 
+# 用现有标注题校准的普通知识问答精排门槛。
+KNOWLEDGE_CHAT_MIN_SCORE = 0.15
+
+
 async def retrieve_knowledge(state: ConversationState, *, model: BaseChatModel | None = None) -> dict:
     route = route_by_intent(state)
     if route not in ("knowledge", "refund_flow"):
@@ -25,7 +29,9 @@ async def retrieve_knowledge(state: ConversationState, *, model: BaseChatModel |
             question, context=json.dumps(state["order_data"], ensure_ascii=False), model=model,
         )
     else:
-        result = await retrieval.search_knowledge_with_expansion(question, model=model)
+        result = await retrieval.search_knowledge_with_expansion(
+            question, model=model, threshold=KNOWLEDGE_CHAT_MIN_SCORE,
+        )
     # 在模型开始生成文字前准备引用，前端才能及时解析正文里的 [1] 等编号。
     hits = [{
         "chunk_id": item["id"],

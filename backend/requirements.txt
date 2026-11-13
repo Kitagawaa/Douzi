@@ -5,6 +5,7 @@ langchain==1.4.0
 langchain-text-splitters==1.1.2
 langchain-openai==1.6.0
 langgraph==1.2.12
+langfuse==4.18.0
 mcp==1.28.1
 langchain-mcp-adapters==0.3.0
 jsonschema==4.26.0

@@ -52,7 +52,8 @@ async def test_runtime_emits_citations_before_reply_and_hides_internal_model_out
     monkeypatch.setattr(retrieval, "search_knowledge_result", search)
     graph_responses["items"] = [
         {"content": '{"intent":"商品咨询","confidence":0.95}'},
-        {"content": '{"terms":["邮费"]}'}, {"chunks": ["满99元", "包邮。[1]"]},
+        {"content": '{"terms":["邮费"]}'}, {"content": '{"useful":true,"reason":"证据明确"}'},
+        {"chunks": ["满99元", "包邮。[1]"]},
     ]
 
     events = [e async for e in stream_graph(turn("运费怎么算？"), graph=build_graph(graph_model, specs=tool_specs), config={"recursion_limit": 40}, specs=tool_specs)]
@@ -61,8 +62,52 @@ async def test_runtime_emits_citations_before_reply_and_hides_internal_model_out
     assert events[0]["items"][0]["chunk_id"] == 7
     assert "kind" not in str(events)
     assert "".join(e["text"] for e in events if e["event"] == "delta") == "满99元包邮。[1]"
-    search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费")
+    search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费", threshold=.15)
     assert graph_responses["requests"][1]["stream"] is False
+    check = graph_responses["requests"][2]
+    assert check["stream"] is False
+    assert "运费怎么算？" in check["messages"][-1]["content"]
+    assert "满99元包邮" in check["messages"][-1]["content"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("decision,reason,timeout", [
+    ('{"useful":false,"reason":"缺少银卡生日礼规则"}', "缺少银卡生日礼规则", False),
+    ('{"reason":"缺少必填字段"}', "证据自评失败", False),
+    ('{"useful":true,"reason":"   "}', "证据自评失败", False),
+    ('{"useful":true,"reason":"证据明确","extra":1}', "证据自评失败", False),
+    ('{"useful":true,"reason":"证据明确"}', "证据自评失败", True),
+])
+async def test_self_check_falls_back_and_records_snapshot(
+    monkeypatch, graph_model, graph_responses, tool_specs, decision, reason, timeout,
+):
+    hit = {"id": 7, "questions": "会员生日礼", "answer": "金卡有生日礼", "score": .9}
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=
+        retrieval.RetrievalResult([hit], "matched", .9, .15, [hit])))
+    write = AsyncMock()
+    monkeypatch.setattr(low_confidence_repository, "add_question", write)
+    graph_responses["items"] = [
+        {"content": '{"intent":"商品咨询","confidence":0.95}'},
+        {"content": decision},
+        {"content": "如果错误放行，就会输出这条回复。"},
+    ]
+    if timeout:
+        monkeypatch.setattr("app.graph.nodes.confidence_check.SELF_CHECK_TIMEOUT_SECONDS", 0, raising=False)
+    question = "银卡和金卡分别有什么生日礼？"
+
+    events = [event async for event in stream_graph(
+        turn(question), graph=build_graph(graph_model, specs=tool_specs), config={}, specs=tool_specs,
+    )]
+
+    assert [event["event"] for event in events] == ["delta", "answer", "actions", "done"]
+    assert events[0]["text"] == "暂时没有查到足够明确的知识依据，无法准确回答这个问题。"
+    write.assert_awaited_once_with(
+        conversation_id=None, raw_question=question, source="self_check", reason=reason,
+        top_score=.9, threshold=.15, retrieved_chunks=[{
+            "chunk_id": 7, "source_file": None, "section_path": "",
+            "question": "会员生日礼", "answer": "金卡有生日礼", "score": .9,
+        }],
+    )
 
 
 @pytest.mark.anyio
@@ -169,6 +214,7 @@ async def test_runtime_keeps_numbering_when_agent_retrieves_more_knowledge(monke
     ]))
     graph_responses["items"] = [
         classified("商品咨询"),
+        {"content": '{"useful":true,"reason":"证据明确"}'},
         {**tool_request("query_faq", {"keyword": "退货运费"}, "faq"), "content": "配送政策见[1]，再查退货。"},
         {"content": "退货运费依据见[2]。"},
     ]
@@ -266,7 +312,7 @@ async def test_graph_summary_preserves_loop_counts_and_hides_content(monkeypatch
     assert [item.get("step") for item in inputs] == [None, None, 1, 2]
     assert [item["step"] for item in outcomes if item["node"] == "agent_llm"] == [1, 2]
     assert [item["model_input"]["question"] for item in inputs] == [
-        "PRIVATE_QUESTION", "查询订单1001", "PRIVATE_QUESTION", "PRIVATE_QUESTION",
+        "PRIVATE_QUESTION", "查询订单1001", "查询订单1001", "查询订单1001",
     ]
     for item, request in zip(inputs, graph_responses["requests"], strict=True):
         logged = item["model_input"]

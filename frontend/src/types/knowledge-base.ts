@@ -132,3 +132,11 @@ export interface ApprovalResult {
   vectorized: number | null
   warning: string | null
 }
+
+export interface EvalRun {
+  id: number
+  triggered_by: '定时' | '手动'
+  dataset_size: number
+  metrics: Record<'recall_at_5' | 'recall_at_10' | 'mrr' | 'faithfulness', number>
+  created_at: string
+}

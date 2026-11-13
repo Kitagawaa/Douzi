@@ -1,5 +1,6 @@
 import asyncio
 from copy import deepcopy
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -45,7 +46,7 @@ async def test_retrieve_knowledge_retrieves_resolved_question_and_preserves_evid
 
     update = await retrieve_knowledge(state)
 
-    search.assert_awaited_once_with("运费怎么算？", model=None)
+    search.assert_awaited_once_with("运费怎么算？", model=None, threshold=.15)
     assert update == {
         "route": "knowledge", "retrieval_result": result,
         "citations": [{"n": 1, "chunk_id": 1, "question": "运费", "answer": "满99元包邮",
@@ -56,28 +57,37 @@ async def test_retrieve_knowledge_retrieves_resolved_question_and_preserves_evid
     assert update["retrieval_result"].hits[0]["answer"] == "满99元包邮"
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize("status,score,sufficient,outcome", [
     ("matched", .3, True, "strong"),
     ("no_hit", None, False, "weak"),
     ("low_score", .29, False, "weak"),
 ])
-def test_confidence_check_uses_retrieval_decision_without_mutating_state(status, score, sufficient, outcome):
+async def test_confidence_check_uses_retrieval_decision_without_mutating_state(
+    status, score, sufficient, outcome, graph_model, graph_responses,
+):
     state = knowledge_state()
-    state["retrieval_result"] = retrieval.RetrievalResult([], status, score, .3, [])
+    hits = [{"questions": "运费", "answer": "满99元包邮"}] if sufficient else []
+    state["retrieval_result"] = retrieval.RetrievalResult(hits, status, score, .3, hits)
+    graph_responses["items"] = [{"content": '{"useful":true,"reason":"证据明确"}'}]
     before = deepcopy(state)
 
-    update = confidence_check(state)
+    update = await confidence_check(state, model=graph_model)
 
     assert update == {
         "evidence_sufficient": sufficient,
+        "self_check_reason": None,
+        "citations": [],
         "trace": [*before["trace"], {"node": "confidence_check", "outcome": outcome}],
     }
     assert state == before
+    assert len(graph_responses["requests"]) == int(sufficient)
 
 
-def test_confidence_check_rejects_call_before_retrieval():
+@pytest.mark.anyio
+async def test_confidence_check_rejects_call_before_retrieval(graph_model):
     with pytest.raises(ValueError):
-        confidence_check(knowledge_state())
+        await confidence_check(knowledge_state(), model=graph_model)
 
 
 @pytest.mark.parametrize("sufficient,route", [(True, "agent"), (False, "fallback")])
@@ -118,7 +128,7 @@ async def test_fallback_records_original_question_and_returns_only_new_reply(mon
     update = await fallback_reply(state)
 
     add.assert_awaited_once_with(
-        conversation_id=None, raw_question="  那运费呢？  ", reason=reason,
+        conversation_id=None, raw_question="  那运费呢？  ", source="retrieval_low_conf", reason=reason,
         top_score=score, threshold=.37,
         retrieved_chunks=[] if status == "no_hit" else [{
             "chunk_id": 9, "source_file": None, "section_path": "",
@@ -214,12 +224,12 @@ async def test_retrieve_knowledge_propagates_failure_without_updating_state(monk
     assert state == before
 
 
-def knowledge_branch():
+def knowledge_branch(model):
     # 只组装本次知识分支；agent 出口停在交接前，不用假 Agent 生成答案。
     builder = StateGraph(ConversationState)
     for name, node in (
         ("retrieve_knowledge", retrieve_knowledge),
-        ("confidence_check", confidence_check), ("fallback_reply", fallback_reply),
+        ("confidence_check", partial(confidence_check, model=model)), ("fallback_reply", fallback_reply),
     ):
         builder.add_node(name, node)
     builder.add_conditional_edges(START, route_by_intent, {
@@ -235,11 +245,13 @@ def knowledge_branch():
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("score,status,sufficient", [
-    (None, "no_hit", False), (.29, "low_score", False),
-    (.3, "matched", True), (.31, "matched", True),
+    (None, "no_hit", False), (.149, "low_score", False),
+    (.15, "matched", True), (.151, "matched", True),
 ])
 async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatch, score, status, sufficient, graph_model, graph_responses):
     graph_responses["items"] = [{"content": '{"terms":[]}'}]
+    if sufficient:
+        graph_responses["items"].append({"content": '{"useful":true,"reason":"证据明确"}'})
     monkeypatch.setattr(retrieval, "get_chat_model", lambda: graph_model)
     monkeypatch.setattr(embeddings, "embed_query", AsyncMock(return_value=[.1] * 1024))
     monkeypatch.setattr(retrieval, "_search_hits", AsyncMock(return_value=[] if score is None else [{"id": 1, "score": .01}]))
@@ -247,17 +259,18 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
         1: SimpleNamespace(source_file="规则.md", category="配送", section_path="运费", questions="运费", answer="满99元包邮"),
     }))
     monkeypatch.setattr(reranker, "rerank", AsyncMock(return_value=[{"index": 0, "relevance_score": score}]))
-    monkeypatch.setattr(retrieval, "RERANK_MIN_SCORE", .3)
     add = AsyncMock()
     monkeypatch.setattr(low_confidence_repository, "add_question", add)
     state = initial_turn_state(user_id="user-1", conversation_id=None, message="运费怎么算？")
     state["intent"] = "商品咨询"
     state["resolved_query"] = state["messages"][-1].content
 
-    result = await knowledge_branch().ainvoke(state)
+    result = await knowledge_branch(graph_model).ainvoke(state)
 
     assert result["retrieval_result"].status == status
+    assert result["retrieval_result"].threshold == .15
     assert result["evidence_sufficient"] is sufficient
+    assert len(graph_responses["requests"]) == 1 + int(sufficient)
     assert result["route"] == "knowledge"
     assert [entry["node"] for entry in result["trace"]] == [
         "retrieve_knowledge", "confidence_check", *([] if sufficient else ["fallback_reply"]),
@@ -266,6 +279,7 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
         assert result["answer"] == ""
         assert len(result["messages"]) == 1
         assert result["retrieval_result"].hits[0]["source_file"] == "规则.md"
+        assert result["retrieval_result"].hits[0]["answer"] == "满99元包邮"
         add.assert_not_awaited()
     else:
         assert len(result["messages"]) == 2
@@ -274,6 +288,11 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
         add.assert_awaited_once()
         assert add.call_args.kwargs["raw_question"] == "运费怎么算？"
         assert add.call_args.kwargs["top_score"] == score
+        assert add.call_args.kwargs["threshold"] == .15
+        chunks = add.call_args.kwargs["retrieved_chunks"]
+        assert [(chunk["answer"], chunk["score"]) for chunk in chunks] == (
+            [] if score is None else [("满99元包邮", score)]
+        )
 
 
 @pytest.mark.anyio
@@ -281,19 +300,22 @@ async def test_knowledge_branch_runs_real_threshold_before_any_answer(monkeypatc
     ("商品咨询", True), ("退款退货", False), ("订单", False), ("物流", False),
     ("售后", False), ("投诉", False), ("闲聊", False),
 ])
-async def test_only_knowledge_routes_enter_retrieval_and_gate(monkeypatch, intent, should_retrieve):
-    search = AsyncMock(return_value=retrieval.RetrievalResult([], "matched", .9, .3, []))
+async def test_only_knowledge_routes_enter_retrieval_and_gate(monkeypatch, intent, should_retrieve, graph_model, graph_responses):
+    hits = [{"id": 1, "questions": "运费", "answer": "满99元包邮"}]
+    search = AsyncMock(return_value=retrieval.RetrievalResult(hits, "matched", .9, .3, hits))
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
+    graph_responses["items"] = [{"content": '{"useful":true,"reason":"证据明确"}'}]
     state = initial_turn_state(user_id="user-1", conversation_id=None, message="测试问题")
     state["intent"] = intent
     state["resolved_query"] = state["messages"][-1].content
 
-    result = await knowledge_branch().ainvoke(state)
+    result = await knowledge_branch(graph_model).ainvoke(state)
 
     if should_retrieve:
-        search.assert_awaited_once_with("测试问题", model=None)
+        search.assert_awaited_once_with("测试问题", model=None, threshold=.15)
         assert result["evidence_sufficient"] is True
     else:
         search.assert_not_awaited()
         assert result["retrieval_result"] is result["evidence_sufficient"] is None
         assert result["trace"] == []
+    assert len(graph_responses["requests"]) == int(should_retrieve)

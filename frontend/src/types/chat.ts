@@ -98,10 +98,11 @@ export type ChatStreamEvent =
   | { event: 'citations'; items: Citation[] }
   | { event: 'delta'; text: string }
   | { event: 'actions'; items: ChatAction[] }
-  | { event: 'done' }
+  | { event: 'done'; message_id?: number }
 
 export interface ChatMessage {
   id: string
+  savedMessageId?: number
   conversationId?: number
   role: ChatRole
   content: string

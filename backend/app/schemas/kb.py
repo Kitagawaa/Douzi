@@ -1,4 +1,17 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class EvalRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    triggered_by: Literal["定时", "手动"]
+    dataset_size: int
+    metrics: dict[str, float]
+    created_at: datetime
 
 
 class KnowledgeFile(BaseModel):

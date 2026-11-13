@@ -9,19 +9,24 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.common.logging_config import log_model_input
+from app.core import tracing
 from app.core.memory import history_for_model
-from app.graph.state import ConversationState, Intent
+from app.graph.state import ConversationState, Intent, OrderQuery
 
 
 INTENT_CLASSIFY_PROMPT = ChatPromptTemplate.from_messages([
-    ("system", """你负责识别豆子客服当前收到的问题，只输出 intent、confidence 和 ticket_requested 三个字段的 JSON 对象。
+    ("system", """你负责识别豆子客服当前收到的问题，只输出 intent、confidence、ticket_requested 和 order_query 四个字段的 JSON 对象。
 - ticket_requested 必须是布尔值：只有用户明确要求创建、提交、登记工单时为 true；仅咨询如何建单、退款维修申请、普通投诉、要求人工、明确不建单时为 false。
 - 当前是否处在建单追问中：{ticket_pending}。处在追问中且本轮补充问题描述时继续为 true；明确取消建单或切换话题时为 false。没有待补充建单时，不因历史提过工单就将本轮标为 true。
 - 只允许九类：物流、订单、商品咨询、退款退货、售后、投诉、人工、闲聊、其他。
 - confidence 为0到1的数字，表示你对本次分类的把握；对象或诉求不明确时降低置信度，不为提高分数强行分类。
 - 物流：包裹位置、配送进度、物流轨迹、送达时间。
 - 订单：订单状态、支付、金额、下单信息及其他订单诉求。
-- 查询已购商品是否仍在保、保修到期时间，或已申请退货的处理进度，也归订单；没提供订单号仍归订单，由后续追问补齐。
+- order_query 用来判断订单、物流查询是否需要选单，取 direct、select 或 list。
+  - 用户明确要看订单列表，例如“我有哪些订单”“列出我的订单”，归订单，order_query=list。
+  - 查具体订单、物流、在保状态或退货进度，缺少单号且上下文未明确是哪一单时，order_query=select。“帮我查一下订单”和“帮我查一下物流”都用 select。
+  - 本轮或补全问题已带订单号，或物流查询已带运单号时，order_query=direct。上下文明确是哪一单时也用 direct。其他意图、建单和通用咨询用 direct。
+- 查询已购商品是否仍在保、保修到期时间，或已申请退货的处理进度，也归订单；没提供订单号仍归订单。
 - 需要先查询某个具体订单以确认所购商品，再查该商品的价格或库存时，归订单。
 - 商品咨询：商品价格、库存、规格、使用说明及通用政策；包括不针对具体订单处理的退换货条件、退款时效、运费、保修期限和维修收费咨询。仅询问如何创建工单、工单提交步骤，也归商品咨询，ticket_requested=false。
 - 退款退货：申请退货、退款、换货，或判断自己已购买的某件商品、某笔订单能否退换；通用政策咨询归商品咨询。
@@ -40,9 +45,11 @@ INTENT_CLASSIFY_PROMPT = ChatPromptTemplate.from_messages([
 
 输出格式示例（confidence 按本次判断填写，不照抄示例分数）：
 用户：“订单1001还能退吗？”
-输出：{{"intent": "退款退货", "confidence": 0.95, "ticket_requested": false}}
+输出：{{"intent": "退款退货", "confidence": 0.95, "ticket_requested": false, "order_query": "direct"}}
+用户：“我有哪些订单？”
+输出：{{"intent": "订单", "confidence": 0.95, "ticket_requested": false, "order_query": "list"}}
 用户：“帮我弄一下。”（无可用上下文）
-输出：{{"intent": "其他", "confidence": 0.3, "ticket_requested": false}}
+输出：{{"intent": "其他", "confidence": 0.3, "ticket_requested": false, "order_query": "direct"}}
 只返回 JSON 对象，不加解释或 Markdown 代码块。
 
 边界示例（先理解实际诉求，再选标签）：
@@ -68,6 +75,7 @@ class IntentClassification(BaseModel):
     intent: Intent
     confidence: float = Field(ge=0, le=1, strict=True)
     ticket_requested: bool = Field(default=False, strict=True)
+    order_query: OrderQuery
 
 
 async def classify_intent(state: ConversationState, *, model: BaseChatModel) -> dict:
@@ -91,11 +99,13 @@ async def classify_intent(state: ConversationState, *, model: BaseChatModel) -> 
         "question": question,
         "ticket_pending": state.get("ticket_requested", False),
     })
+    tracing.tag_intent(result.intent, result.confidence)
     # 保存本轮类别和置信度；路由按类别分流，置信度暂用于观察和日志。
     return {
         "intent": result.intent,
         "intent_confidence": result.confidence,
         "ticket_requested": result.ticket_requested,
+        "order_query": result.order_query,
         "trace": [*state["trace"], {
             "node": "classify_intent", "outcome": result.intent,
         }],

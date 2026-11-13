@@ -101,9 +101,18 @@ class RetrievalResult:
     threshold: float
     retrieved_chunks: list[dict]
 
+    def snapshot(self) -> list[dict]:
+        """保留精排后的原文和得分，包括门槛未放行的候选。"""
+        return [{
+            "chunk_id": item["id"], "source_file": item.get("source_file"),
+            "section_path": item.get("section_path") or "",
+            "question": item["questions"], "answer": item["answer"], "score": item.get("score"),
+        } for item in self.retrieved_chunks]
+
 
 async def search_knowledge_with_expansion(
     question: str, top_k: int = 10, *, model: BaseChatModel | None = None,
+    threshold: float | None = None,
 ) -> RetrievalResult:
     """补充同义词后检索；扩词只用于 BM25，完整问题仍用于向量检索和精排。"""
     if type(top_k) is not int or not 1 <= top_k <= FUSION_K:
@@ -132,7 +141,7 @@ async def search_knowledge_with_expansion(
         logger.warning("检索扩词失败，使用完整问题：%s", type(exc).__name__)
 
     # 检索异常交给调用方处理，不能把服务故障当作没有相关知识。
-    return await search_knowledge_result(question, top_k, bm25_text=bm25_text)
+    return await search_knowledge_result(question, top_k, bm25_text=bm25_text, threshold=threshold)
 
 
 async def search_knowledge_multi_query(
@@ -197,6 +206,7 @@ async def search_knowledge(
 
 async def search_knowledge_result(
     question: str, top_k: int = 10, *, bm25_text: str | None = None,
+    threshold: float | None = None,
 ) -> RetrievalResult:
     """在线混合检索：正常返回判断依据，服务异常继续抛出。"""
     if type(top_k) is not int or not 1 <= top_k <= FUSION_K:
@@ -205,7 +215,7 @@ async def search_knowledge_result(
     if not question:
         raise ValueError("检索问题不能为空白。")
     # 同一次检索使用同一个门槛，保证判断与后续记录一致。
-    threshold = RERANK_MIN_SCORE
+    threshold = RERANK_MIN_SCORE if threshold is None else threshold
     candidates = await _recall_candidates(question, bm25_text=bm25_text)
     return await _rank_and_check(question, candidates, top_k, threshold)
 

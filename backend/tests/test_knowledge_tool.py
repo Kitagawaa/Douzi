@@ -128,9 +128,9 @@ async def test_faq_expansion_uses_configured_model_and_preserves_tool_result(mon
     ], specs=tool_specs)
 
     assert run.ok
-    assert run.tool_message.artifact is None
+    assert run.tool_message.artifact["retrieved_chunks"][0]["answer"] == "满99元包邮"
     assert json.loads(run.tool_message.content)['hits'][0]['chunk_id'] == 3
-    search.assert_awaited_once_with('运费', 10, bm25_text='运费 邮费')
+    search.assert_awaited_once_with('运费', 10, bm25_text='运费 邮费', threshold=None)
 
 
 @pytest.mark.anyio

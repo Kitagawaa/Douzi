@@ -77,6 +77,8 @@ async def add_message(
     content: str | None,
     tool_calls: list[dict] | None = None,
     tool_call_id: str | None = None,
+    *,
+    reply_context: dict | None = None,
 ) -> Message:
     """保存一条用户、助手或工具消息。"""
     message = Message(
@@ -85,10 +87,42 @@ async def add_message(
         content=content,
         tool_calls=tool_calls,
         tool_call_id=tool_call_id,
+        reply_context=reply_context,
     )
     async with get_session() as session:
         session.add(message)
     return message
+
+
+async def get_answer_for_feedback(user_id: str, answer_id: int) -> tuple[Message, Message] | None:
+    """查找用户自己的最终答复及对应的原始消息。"""
+    async with get_session() as session:
+        answer = await session.scalar(select(Message).join(Conversation).where(
+            Message.id == answer_id, Message.role == "assistant", Conversation.user_id == user_id,
+        ))
+        if answer is None or not answer.content or answer.tool_calls:
+            return None
+        query = select(Message).where(
+            Message.conversation_id == answer.conversation_id, Message.role == "user",
+            Message.id < answer.id, Message.content != "",
+        )
+        if answer.reply_context is not None:
+            question = await session.scalar(query.where(Message.id == answer.reply_context["turn_id"]))
+        else:
+            # 旧答复仅在上一条最终答复之后找原话，避免把选单确认关联到更早一轮。
+            previous = await session.scalar(select(func.max(Message.id)).where(
+                Message.conversation_id == answer.conversation_id, Message.id < answer.id,
+                Message.role == "assistant", Message.content != "",
+                or_(Message.tool_calls.is_(None), Message.tool_calls == JSON.NULL, Message.tool_calls == []),
+            ))
+            recent = (await session.scalars(query.where(Message.id > (previous or 0)).order_by(Message.id.desc()))).all()
+            question = recent[0] if recent else None
+            for original in recent[1:]:
+                if not (question.content.startswith("已选择模拟订单 ") or
+                        question.content in ("确认提交工单。", "取消提交工单。")):
+                    break
+                question = original
+        return (answer, question) if question is not None else None
 
 
 async def list_messages(conversation_id: int) -> list[Message]:

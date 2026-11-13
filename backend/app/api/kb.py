@@ -1,14 +1,20 @@
 import asyncio
 import logging
+import sys
+from pathlib import Path as FilePath
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db import knowledge_repository
+from app.db.models import EvalRun
+from app.db.session import get_session
 from app.knowledge_base import ingestion, management, retrieval, vector_store_status, vectorization
 from app.knowledge_base.sources import list_source_materials, preview_source
 from app.schemas.kb import (
-    FileChunksResponse, KnowledgeFilesResponse, KnowledgeQueryRequest,
+    EvalRunRead, FileChunksResponse, KnowledgeFilesResponse, KnowledgeQueryRequest,
     KnowledgeSearchResponse, KnowledgeStatus, SourcePreviewResponse, SourcesResponse, UploadResult,
     VectorStoreAudit, VectorStoreStatus, VectorizeResult,
 )
@@ -16,6 +22,56 @@ from app.schemas.kb import (
 
 router = APIRouter(prefix="/api/kb", tags=["knowledge-base"])
 logger = logging.getLogger(__name__)
+_evaluation_lock = asyncio.Lock()
+_evaluation_process: asyncio.subprocess.Process | None = None
+
+
+@router.get("/eval-runs", response_model=list[EvalRunRead])
+async def get_eval_runs() -> list[EvalRun]:
+    """按完成时间返回评估轮次，供后台绘制趋势。"""
+    async with get_session() as session:
+        return list(await session.scalars(select(EvalRun).order_by(EvalRun.created_at, EvalRun.id)))
+
+
+@router.get("/eval-runs/status")
+async def get_evaluation_status() -> dict[str, Literal["idle", "running", "completed", "failed"]]:
+    """读取当前后端启动的手动评估状态。"""
+    if _evaluation_process is None:
+        return {"status": "idle"}
+    code = _evaluation_process.returncode
+    return {"status": "running" if code is None else "completed" if code == 0 else "failed"}
+
+
+@router.post("/eval-runs", status_code=202)
+async def start_evaluation() -> dict[str, str]:
+    """启动现有评估脚本，评估期间拒绝重复提交。"""
+    global _evaluation_process
+    async with _evaluation_lock:
+        if _evaluation_process is not None and _evaluation_process.returncode is None:
+            raise HTTPException(status_code=409, detail="已有评估正在运行。")
+        try:
+            _evaluation_process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "scripts.run_evaluation", "--triggered-by", "手动",
+                cwd=FilePath(__file__).resolve().parents[2],
+            )
+        except OSError as exc:
+            logger.exception("无法启动评估脚本")
+            raise HTTPException(status_code=503, detail="评估启动失败，请稍后重试。") from exc
+    return {"status": "running"}
+
+
+async def stop_evaluation() -> None:
+    """后端关闭时结束它启动的评估脚本。"""
+    global _evaluation_process
+    async with _evaluation_lock:
+        process = _evaluation_process
+        if process is not None and process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            await process.wait()
+        _evaluation_process = None
 
 
 @router.post("/search", response_model=KnowledgeSearchResponse)

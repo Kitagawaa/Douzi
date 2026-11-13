@@ -169,8 +169,9 @@ async def stream_graph(
                     if node == "fetch_order" and update.get("order_data") and update.get("messages"):
                         yield {"event": "order_selected", "order": update["order_data"]}
 
-                    # 发送完整的新引用列表；前端用它更新本轮答复的来源。
-                    if "citations" in update and update["citations"] != citations:
+                    # 普通知识问答等证据通过检查后再发送引用。
+                    waiting_for_check = node == "retrieve_knowledge" and update.get("route") == "knowledge"
+                    if not waiting_for_check and "citations" in update and update["citations"] != citations:
                         citations = update["citations"]
                         yield {"event": "citations", "items": citations}
 

@@ -108,15 +108,18 @@ async def test_knowledge_graph_answers_from_pre_retrieved_citations(monkeypatch,
     hit = {"id": 7, "source_file": "配送.md", "section_path": "运费", "questions": "运费", "answer": "满99元包邮"}
     search = AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit]))
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", search)
-    graph_responses["items"] = [classified("商品咨询"), {"content": "满99元包邮。[1]"}]
+    graph_responses["items"] = [
+        classified("商品咨询"), {"content": '{"useful":true,"reason":"证据明确"}'},
+        {"content": "满99元包邮。[1]"},
+    ]
 
     result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("运费怎么算？"))
 
-    search.assert_awaited_once_with("运费怎么算？", model=graph_model)
+    search.assert_awaited_once_with("运费怎么算？", model=graph_model, threshold=.15)
     assert result["answer"] == "满99元包邮。[1]"
     assert result["citations"][0]["chunk_id"] == 7
     assert [e["node"] for e in result["trace"]] == ["coref", "classify_intent", "retrieve_knowledge", "confidence_check", "agent_llm"]
-    assert json.loads(graph_responses["requests"][1]["messages"][1]["content"])["hits"] == result["citations"]
+    assert json.loads(graph_responses["requests"][2]["messages"][1]["content"])["hits"] == result["citations"]
 
 
 @pytest.mark.anyio
@@ -126,17 +129,18 @@ async def test_knowledge_graph_expands_once_before_search_and_keeps_citations(mo
     monkeypatch.setattr(retrieval, "search_knowledge_result", search)
     graph_responses["items"] = [
         classified("商品咨询"), {"content": '{"terms":["邮费","配送费"]}'},
+        {"content": '{"useful":true,"reason":"证据明确"}'},
         {"content": "满99元包邮。[1]"},
     ]
 
     result = await build_graph(graph_model, specs=tool_specs).ainvoke(turn("运费怎么算？"))
 
-    search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费 配送费")
+    search.assert_awaited_once_with("运费怎么算？", 10, bm25_text="运费怎么算？ 邮费 配送费", threshold=.15)
     assert result["resolved_query"] == "运费怎么算？"
     assert result["messages"][0].content == "运费怎么算？"
     assert result["answer"] == "满99元包邮。[1]"
     assert result["citations"][0]["chunk_id"] == 7
-    assert len(graph_responses["requests"]) == 3
+    assert len(graph_responses["requests"]) == 4
     assert graph_responses["requests"][1]["stream"] is False
 
 
@@ -151,7 +155,8 @@ async def test_pre_retrieval_and_two_faq_rounds_share_first_snapshots(monkeypatc
         result([first]), result([{**first, "answer": "重复的新快照"}, second]), result([second, third]),
     ]))
     graph_responses["items"] = [
-        classified("商品咨询"), tool_request("query_faq", {"keyword": "第二主题"}, "faq-1"),
+        classified("商品咨询"), {"content": '{"useful":true,"reason":"证据明确"}'},
+        tool_request("query_faq", {"keyword": "第二主题"}, "faq-1"),
         tool_request("query_faq", {"keyword": "第三主题"}, "faq-2"), {"content": "政策依据见引用。[1][2][3]"},
     ]
 

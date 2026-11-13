@@ -16,6 +16,7 @@ from app.knowledge_base.retrieval import RetrievalResult
 
 Intent = Literal["物流", "订单", "商品咨询", "退款退货", "售后", "投诉", "人工", "闲聊", "其他"]
 Route = Literal["knowledge", "refund_flow", "business", "complaint", "chitchat"]
+OrderQuery = Literal["direct", "select", "list"]
 
 
 class SuggestedAction(TypedDict):
@@ -31,6 +32,7 @@ class TraceEntry(TypedDict):
 class ConversationState(TypedDict):
     user_id: str
     conversation_id: int | None
+    turn_id: NotRequired[int]  # 原始用户消息编号，暂停恢复沿用。
     messages: Annotated[list[BaseMessage], add_messages]
     summary: NotRequired[str]
     summary_upto_msg_id: NotRequired[int]
@@ -39,11 +41,13 @@ class ConversationState(TypedDict):
     intent: Intent | None
     intent_confidence: float | None  # 本轮意图判断的把握；None 表示尚未分类。
     ticket_requested: NotRequired[bool]  # 建单追问期间保留，完成或取消后清除。
+    order_query: NotRequired[OrderQuery]  # 直接查询、先选单或只列出订单。
     route: Route | None
     order_id: str | None  # 本轮用户选中的模拟订单。
     order_data: dict | None  # 选单后取得的订单事实，不推测退款原因或商品状态。
     retrieval_result: RetrievalResult | None  # 本轮检索证据、分数与门槛，供证据闸和 Agent 使用。
     evidence_sufficient: bool | None  # None 表示尚未判断；业务类不经过此判断。
+    self_check_reason: str | None  # 仅自评未通过时保存原因，供兜底入池。
     agent_steps: int  # 本轮 Agent 模型调用次数，不是工具数量。
     tokens_used: int  # 本轮 Agent 累计用量，仅统计，不作为停止条件。
     token_usage_estimated: bool  # 有任意一次缺失供应商 usage 时标记为估算。
@@ -85,6 +89,7 @@ def initial_turn_state(
         "order_data": None,
         "retrieval_result": None,
         "evidence_sufficient": None,
+        "self_check_reason": None,
         "agent_steps": 0,
         "tokens_used": 0,
         "token_usage_estimated": False,

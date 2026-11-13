@@ -203,6 +203,12 @@ def prepare_agent_context(state: ConversationState, *, tools=None):
     )
     history_position = len(messages)
     current_message = state["messages"][current_start]
+    if route == "business" and state["intent"] in ("订单", "物流") and state["resolved_query"]:
+        # 查询使用补全后的单号。选单恢复时也带上本轮原问题。
+        question = state["resolved_query"]
+        if state["order_id"]:
+            question = f"{question}\n{current_message.text}"
+        current_message = HumanMessage(question)
     messages.append(current_message)
     summary = state.get("summary")
     if summary:

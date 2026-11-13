@@ -1,6 +1,6 @@
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -36,6 +36,18 @@ def test_judge_coverage_requires_each_point_once():
     assert ev.coverage_score(result, ['7天']) == 1
     with pytest.raises(ValueError):
         ev.coverage_score(result, ['7天', '完好'])
+
+
+@pytest.mark.anyio
+async def test_json_schema_judge_retries_empty_result():
+    verdict = prompts.Faithfulness(faithful=True, reason="有证据")
+    call = AsyncMock(side_effect=[None, verdict])
+    judge = SimpleNamespace(with_structured_output=Mock(return_value=SimpleNamespace(ainvoke=call)))
+    runner = ev.Evaluator(judge, judge, judge_method="json_schema")
+
+    assert await runner.judge_faithfulness("退货？", [], "未找到依据") == verdict
+    judge.with_structured_output.assert_called_once_with(prompts.Faithfulness, method="json_schema", stream=False)
+    assert call.await_count == 2
 
 
 def test_snapshot_must_match_dataset(tmp_path):

@@ -43,6 +43,8 @@ class FakeRepository:
         content: str | None,
         tool_calls: list[dict] | None = None,
         tool_call_id: str | None = None,
+        *,
+        reply_context: dict | None = None,
     ) -> SimpleNamespace:
         message = SimpleNamespace(
             id=self.next_message_id,
@@ -51,6 +53,7 @@ class FakeRepository:
             content=content,
             tool_calls=tool_calls,
             tool_call_id=tool_call_id,
+            reply_context=reply_context,
         )
         self.next_message_id += 1
         self.messages.setdefault(conversation_id, []).append(message)
@@ -90,6 +93,153 @@ def reply_responses(graph_responses, text="请提供订单号。", **reply):
     ]
 
 
+@pytest.fixture
+def trace_exporter(monkeypatch):
+    from uuid import uuid4
+
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from app.core import tracing
+
+    exporter = InMemorySpanExporter()
+    langfuse = tracing.Langfuse
+    monkeypatch.setattr(tracing.settings, "langfuse_base_url", "http://127.0.0.1:1")
+    monkeypatch.setattr(tracing.settings, "langfuse_public_key", f"pk-lf-{uuid4()}")
+    monkeypatch.setattr(tracing.settings, "langfuse_secret_key", "sk-lf-test")
+    monkeypatch.setattr(tracing, "Langfuse", lambda **kwargs: langfuse(
+        **kwargs, tracer_provider=TracerProvider(), span_exporter=exporter,
+    ))
+    tracing.start_tracing()
+    try:
+        yield exporter
+    finally:
+        tracing.stop_tracing()
+
+
+@pytest.mark.anyio
+async def test_chat_exports_nested_traces_across_resume(
+    monkeypatch, chat_client, graph_responses, order_repositories, trace_exporter,
+):
+    from app.core import tracing
+
+    hit = {"id": 7, "questions": "售后规则", "answer": "需核实原因", "score": .9}
+    monkeypatch.setattr(retrieval, "search_knowledge_multi_query", AsyncMock(
+        return_value=retrieval.RetrievalResult([], "low_score", .1, .28, [hit]),
+    ))
+    pending = await pause_order(chat_client, graph_responses)
+    graph_responses["items"] = [{"content": "请补充原因。"}]
+    response = await chat_client.post("/api/chat/resume", json={
+        "user_id": "u", "conversation_id": 9001, "interrupt_id": pending["interrupt_id"],
+        "order_id": pending["orders"][0]["order_id"],
+    })
+    assert read_events(response.text)[-1]["event"] == "done"
+    tracing.client.flush()
+    spans = trace_exporter.get_finished_spans()
+    roots = {span.name: span for span in spans if span.parent is None}
+    assert set(roots) == {"chat.start", "chat.resume"}
+    start, resume = roots["chat.start"], roots["chat.resume"]
+    assert start.context.trace_id != resume.context.trace_id
+    for root, status in [(start, "paused"), (resume, "success")]:
+        attrs = root.attributes
+        assert attrs["session.id"] == "conversation:9001"
+        assert attrs["langfuse.observation.metadata.turn_id"] == 1
+        assert attrs["langfuse.observation.metadata.status"] == status
+        intent = next(s for s in spans if s.name == "intent-tagged"
+                      and s.context.trace_id == root.context.trace_id)
+        assert intent.attributes["langfuse.trace.metadata.intent"] == "退款退货"
+        generation = next(s for s in spans if s.context.trace_id == root.context.trace_id
+                          and s.attributes.get("langfuse.observation.type") == "generation")
+        assert generation.parent is not None
+        assert "langfuse.observation.usage_details" in generation.attributes
+    retrieval_span = next(s for s in spans if s.name == "retrieve_knowledge")
+    assert "需核实原因" in json.dumps(
+        json.loads(retrieval_span.attributes["langfuse.observation.output"]), ensure_ascii=False,
+    )
+
+
+@pytest.mark.anyio
+async def test_chat_masks_sensitive_data_in_export(chat_client, graph_responses, trace_exporter):
+    from app.core import tracing
+
+    reply_responses(graph_responses, '{"提示":"联系 13812345678 或 secret@example.com",'
+                    '"收货地址":"测试地址123","Cookie":"sid=test-private"}')
+    response = await chat_client.post("/api/chat", json={
+        "user_id": "u", "message": '查订单，手机号 13812345678，{"api_key":"secret-example-key"}'
+        '\nAuthorization: Basic dXNlcjpwYXNz\nCookie: session=first-secret; auth_token=second-secret',
+    })
+    assert read_events(response.text)[-1]["event"] == "done"
+    tracing.client.flush()
+    values = []
+    for span in trace_exporter.get_finished_spans():
+        for key, value in span.attributes.items():
+            if key in {"langfuse.observation.input", "langfuse.observation.output"}:
+                try:
+                    value = json.loads(value)
+                except json.JSONDecodeError:
+                    pass
+            values.append(str(value))
+    attributes = "\n".join(values)
+    assert "联系" in attributes
+    for secret in ["13812345678", "secret@example.com", "secret-example-key", "测试地址123",
+                   "sid=test-private", "dXNlcjpwYXNz", "first-secret", "second-secret"]:
+        assert secret not in attributes
+
+
+@pytest.mark.anyio
+async def test_trace_counts_cumulative_stream_usage_once(chat_client, graph_responses, trace_exporter):
+    from app.core import tracing
+
+    reply_responses(graph_responses, chunks=["正在", "配送"], repeat_usage=True)
+    response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "查订单"})
+    assert read_events(response.text)[-1]["event"] == "done"
+    tracing.client.flush()
+    usage = [json.loads(s.attributes["langfuse.observation.usage_details"])
+             for s in trace_exporter.get_finished_spans()
+             if s.attributes.get("langfuse.observation.type") == "generation"]
+    assert [value["total"] for value in usage] == [15, 15]
+
+
+@pytest.mark.anyio
+async def test_trace_drops_raw_graph_error_details(monkeypatch, chat_client, graph_responses, trace_exporter):
+    from app.core import tracing
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("配送信息包含 private-error@example.com")
+
+    monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", fail)
+    graph_responses["items"] = [{"content": '{"intent":"商品咨询","confidence":0.95}'}]
+    response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "猫窝怎么洗？"})
+    assert "event: error" in response.text
+    tracing.client.flush()
+    spans = trace_exporter.get_finished_spans()
+    assert any(s.attributes.get("langfuse.observation.level") == "ERROR" for s in spans)
+    assert "private-error@example.com" not in str([
+        (dict(s.attributes), s.status.description, [dict(event.attributes) for event in s.events])
+        for s in spans
+    ])
+
+
+@pytest.mark.anyio
+async def test_chat_exports_tool_call(chat_client, graph_responses, trace_exporter):
+    from app.core import tracing
+
+    graph_responses["items"] = [
+        {"content": '{"intent":"订单","confidence":0.95}'},
+        {"tool_calls": [tool_call("query_order", {"order_id": "1001"})]},
+        {"content": "订单正在配送。"},
+    ]
+    response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "查订单1001"})
+    assert read_events(response.text)[-1]["event"] == "done"
+    tracing.client.flush()
+    spans = trace_exporter.get_finished_spans()
+    tool = next(s for s in spans if s.name == "query_order" and
+                s.attributes.get("langfuse.observation.type") == "tool")
+    assert "1001" in tool.attributes["langfuse.observation.input"]
+    assert "1001" in tool.attributes["langfuse.observation.output"]
+    node = next(s for s in spans if s.name == "agent_tools")
+    assert tool.parent.span_id == node.context.span_id
+
+
 def tool_call(name="query_logistics", args=None, call_id="call-1"):
     return {"id": call_id, "type": "function", "function": {
         "name": name, "arguments": json.dumps(args if args is not None else {"tracking_no": "SF635299210266"}),
@@ -108,7 +258,8 @@ async def test_chat_streams_reply_and_saves_history(chat_client, graph_responses
     assert response.status_code == 200
     assert read_events(response.text) == [
         {"event": "conversation", "conversation_id": 1001},
-        {"event": "delta", "text": "请提供"}, {"event": "delta", "text": "订单号。"}, {"event": "done"},
+        {"event": "delta", "text": "请提供"}, {"event": "delta", "text": "订单号。"},
+        {"event": "done", "message_id": 2},
     ]
     rows = fake_repository.messages[1001]
     assert [(r.role, r.content) for r in rows] == [("user", "查订单"), ("assistant", "请提供订单号。")]
@@ -390,7 +541,7 @@ async def test_chat_records_only_low_confidence_faq_once_per_tool(monkeypatch, c
         {"content": "最终回复"},
     ]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": original})
-    assert read_events(response.text)[-1] == {"event": "done"}
+    assert read_events(response.text)[-1] == {"event": "done", "message_id": fake_repository.messages[9001][-1].id}
     assert fake_repository.messages[9001][-1].content == "最终回复"
     assert "low_confidence" not in response.text
     if status in ("no_hit", "low_score"):
@@ -403,7 +554,11 @@ async def test_chat_records_only_low_confidence_faq_once_per_tool(monkeypatch, c
 
 
 @pytest.mark.anyio
-async def test_chat_final_save_failure_never_emits_done(monkeypatch, chat_client, graph_responses, fake_repository):
+async def test_chat_final_save_failure_never_emits_done(
+    monkeypatch, chat_client, graph_responses, fake_repository, trace_exporter,
+):
+    from app.core import tracing
+
     reply_responses(graph_responses)
     async def save(*args, **kwargs):
         if args[1] == "assistant":
@@ -412,12 +567,20 @@ async def test_chat_final_save_failure_never_emits_done(monkeypatch, chat_client
     monkeypatch.setattr(conversation_repository, "add_message", save)
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "查订单"})
     assert "event: error" in response.text
-    assert {"event": "done"} not in read_events(response.text)
+    assert not any(event["event"] == "done" for event in read_events(response.text))
     assert len(fake_repository.messages[9001]) == 1
+    tracing.client.flush()
+    root = next(s for s in trace_exporter.get_finished_spans() if s.name == "chat.start")
+    assert root.attributes["langfuse.observation.metadata.status"] == "error"
+    assert root.attributes["langfuse.observation.metadata.error_type"] == "RuntimeError"
 
 
 @pytest.mark.anyio
-async def test_closing_chat_cancels_model_and_does_not_save_partial_reply(graph_model, graph_responses, fake_repository):
+async def test_closing_chat_cancels_model_and_does_not_save_partial_reply(
+    graph_model, graph_responses, fake_repository, trace_exporter,
+):
+    from app.core import tracing
+
     release, closed = asyncio.Event(), asyncio.Event()
     reply_responses(graph_responses, chunks=["首段", "后续"], control={"pause": release, "closed": closed})
     async with aclosing(stream_chat("u", None, "查订单", graph_model)) as events:
@@ -426,6 +589,9 @@ async def test_closing_chat_cancels_model_and_does_not_save_partial_reply(graph_
     await asyncio.wait_for(closed.wait(), 2)
     assert not release.is_set()
     assert [r.role for r in fake_repository.messages[9001]] == ["user"]
+    tracing.client.flush()
+    root = next(s for s in trace_exporter.get_finished_spans() if s.name == "chat.start")
+    assert root.attributes["langfuse.observation.metadata.status"] == "cancelled"
 
 
 @pytest.mark.anyio
@@ -449,7 +615,7 @@ async def test_chat_weak_pre_retrieval_stops_before_agent_and_records_once(monke
     monkeypatch.setattr(low_confidence_repository, "add_question", writer)
     graph_responses["items"] = [{"content": '{"intent":"商品咨询","confidence":0.95}'}]
     response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "商品政策"})
-    assert read_events(response.text)[-1] == {"event": "done"}
+    assert read_events(response.text)[-1] == {"event": "done", "message_id": fake_repository.messages[9001][-1].id}
     assert len(graph_responses["requests"]) == 1
     writer.assert_awaited_once()
     assert writer.await_args.kwargs["raw_question"] == "商品政策"
@@ -472,7 +638,7 @@ async def test_chat_saves_all_visible_text_across_tool_rounds(monkeypatch, chat_
     events = read_events(response.text)
     text = "".join(e["text"] for e in events if e["event"] == "delta")
     rows = fake_repository.messages[9001]
-    assert events[-1] == {"event": "done"}
+    assert events[-1] == {"event": "done", "message_id": rows[-1].id}
     assert text.startswith("我来查询一下。") and len(text) > len("我来查询一下。")
     assert rows[-1].content == text
     assert rows[1].content == "我来查询一下。" and rows[1].tool_calls
@@ -586,7 +752,11 @@ async def test_checkpoint_isolates_conversations_and_reloads_after_memory_reset(
 async def test_checkpoint_resets_retrieval_and_actions_for_next_business_turn(monkeypatch, graph_model, graph_responses, tool_specs):
     hit = {"id": 7, "questions": "运费", "answer": "满99元包邮", "source_file": "规则.md"}
     monkeypatch.setattr(retrieval, "search_knowledge_with_expansion", AsyncMock(return_value=retrieval.RetrievalResult([hit], "matched", .9, .3, [hit])))
-    graph_responses["items"] = [{"content": '{"intent":"商品咨询","confidence":0.95}'}, {"content": "满99元包邮。[1]"}]
+    graph_responses["items"] = [
+        {"content": '{"intent":"商品咨询","confidence":0.95}'},
+        {"content": '{"useful":true,"reason":"证据明确"}'},
+        {"content": "满99元包邮。[1]"},
+    ]
     _ = [e async for e in stream_chat("u", 1001, "运费？", graph_model)]
     graph = build_graph(graph_model, checkpointer=chat_service.checkpointer, specs=tool_specs)
     config = {"configurable": {"thread_id": "conversation:1001"}}
@@ -686,6 +856,88 @@ async def test_refund_reads_order_id_from_question_without_opening_picker(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("intent", "question"), [
+    ("订单", "帮我查一下订单"), ("物流", "帮我查一下物流"),
+])
+async def test_business_query_selects_order_then_continues_original_lookup(
+    monkeypatch, chat_client, graph_responses, order_repositories, fake_repository,
+    logistics_spec, intent, question,
+):
+    search = AsyncMock()
+    monkeypatch.setattr(retrieval, "search_knowledge_multi_query", search)
+    graph_responses["items"] = [{"content": json.dumps({
+        "intent": intent, "confidence": .95, "order_query": "select",
+    })}]
+
+    initial = await chat_client.post("/api/chat", json={"user_id": "u", "message": question})
+    conversation, pending = read_events(initial.text)
+    assert pending["type"] == "select_order"
+    assert [order["order_id"] for order in pending["orders"]] == ["1001", "1002", "1003"]
+    assert len(graph_responses["requests"]) == 1
+
+    graph_responses["items"] = [
+        {"tool_calls": [tool_call("query_order", {"order_id": "1002"}, "picked-order")]},
+        *([{"tool_calls": [tool_call("query_logistics", {"tracking_no": "SF635299210267"}, "picked-logistics")]}]
+          if intent == "物流" else []),
+        {"content": "模拟查询结果，订单 1002 运输中。"},
+    ]
+    resumed = await chat_client.post("/api/chat/resume", json={
+        "user_id": "u", "conversation_id": conversation["conversation_id"],
+        "interrupt_id": pending["interrupt_id"], "order_id": "1002",
+    })
+    events = read_events(resumed.text)
+    assert events[1]["event"] == "order_selected"
+    assert events[1]["order"]["order_id"] == "1002"
+    assert [event["name"] for event in events if event["event"] == "tool"] == (
+        ["query_order", "query_logistics"] if intent == "物流" else ["query_order"]
+    )
+    assert events[-1]["event"] == "done"
+    request = graph_responses["requests"][1]["messages"]
+    assert question in str(request) and "1002" in str(request)
+    search.assert_not_awaited()
+    assert fake_repository.messages[9001][-1].content == "模拟查询结果，订单 1002 运输中。"
+
+
+@pytest.mark.anyio
+async def test_order_list_answers_without_pausing_or_calling_agent(chat_client, graph_responses, fake_repository):
+    graph_responses["items"] = [{"content": json.dumps({
+        "intent": "订单", "confidence": .95, "order_query": "list",
+    })}]
+
+    response = await chat_client.post("/api/chat", json={"user_id": "u", "message": "我有哪些订单？"})
+
+    events = read_events(response.text)
+    assert [event["event"] for event in events] == ["conversation", "delta", "done"]
+    assert "模拟订单" in events[1]["text"]
+    assert all(order_id in events[1]["text"] for order_id in ("1001", "1002", "1003"))
+    assert len(graph_responses["requests"]) == 1
+    assert fake_repository.messages[9001][-1].content == events[1]["text"]
+
+
+@pytest.mark.anyio
+async def test_business_agent_receives_resolved_order_without_changing_user_message(
+    chat_client, graph_responses, fake_repository,
+):
+    reply_responses(graph_responses, "订单 1002 运输中。")
+    await chat_client.post("/api/chat", json={"user_id": "u", "message": "查询订单1002"})
+    graph_responses["items"] = [
+        {"content": "订单1002的物流到哪了？"},
+        {"content": '{"intent":"物流","confidence":0.95,"order_query":"direct"}'},
+        {"tool_calls": [tool_call("query_order", {"order_id": "1002"}, "known-order")]},
+        {"content": "模拟订单 1002 运输中。"},
+    ]
+    response = await chat_client.post("/api/chat", json={
+        "user_id": "u", "conversation_id": 9001, "message": "这单到哪了？",
+    })
+
+    assert read_events(response.text)[-1]["event"] == "done"
+    assert graph_responses["requests"][-2]["messages"][-1]["content"] == "订单1002的物流到哪了？"
+    assert [row.content for row in fake_repository.messages[9001] if row.role == "user"] == [
+        "查询订单1002", "这单到哪了？",
+    ]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize('question', ['订单1009我要退款', '订单10020我要退款'])
 async def test_refund_with_unknown_order_still_requests_selection(chat_client, graph_responses, question):
     graph_responses['items'] = [{'content':'{"intent":"退款退货","confidence":0.95}'}]
@@ -772,6 +1024,7 @@ async def test_resume_uses_selected_order_and_skips_classification(monkeypatch, 
     assert json.loads(search.call_args.kwargs['context']) == order
     assert search.call_args.args == ('这单需要售后处理',)
     assert [m.role for m in fake_repository.messages[9001]] == ['user','user','assistant']
+    assert fake_repository.messages[9001][-1].reply_context["turn_id"] == fake_repository.messages[9001][0].id
     assert order['order_id'] in fake_repository.messages[9001][1].content
     assert 'original_question' in str(graph_responses['requests'][-1]['messages'])
     assert order['order_id'] in str(graph_responses['requests'][-1]['messages'])
@@ -874,7 +1127,8 @@ async def test_agent_can_offer_handoff_without_refund_policy(
         'user_id':'u', 'conversation_id':9001, 'interrupt_id':pending['interrupt_id'], 'order_id':'1001',
     })
     events = read_events(response.text)
-    assert events[-2:] == [{'event':'actions', 'items':[{'type':'transfer_human'}]}, {'event':'done'}]
+    assert events[-2] == {'event':'actions', 'items':[{'type':'transfer_human'}]}
+    assert events[-1]['event'] == 'done'
     assert all('transfer_human' in {tool['function']['name'] for tool in req['tools']}
                for req in graph_responses['requests'][1:])
 
@@ -892,9 +1146,13 @@ async def test_other_agent_paths_can_offer_handoff(
         {'content':'', 'tool_calls':[tool_call('transfer_human', {}, 'handoff')]},
         {'content':'这项要求需要人工核实，您可以点击下方转人工按钮。'},
     ]
+    if intent == "商品咨询":
+        graph_responses["items"].insert(1, {"content": '{"useful":true,"reason":"规则明确需要人工核实"}'})
     response = await chat_client.post('/api/chat', json={'user_id':'u', 'message':'请帮我处理这个特殊情况'})
     events = read_events(response.text)
-    assert events[-2:] == [{'event':'actions', 'items':[{'type':'transfer_human'}]}, {'event':'done'}]
+    assert events[-2] == {'event':'actions', 'items':[{'type':'transfer_human'}]}
+    assert events[-1]['event'] == 'done'
+    assert "这项要求需要人工核实" in "".join(event["text"] for event in events if event["event"] == "delta")
     assert not any(event['event'] == 'interrupt' for event in events)
 
 

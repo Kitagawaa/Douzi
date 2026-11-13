@@ -15,8 +15,16 @@ export async function readConversation(
   if (!response.ok) throw new Error('历史消息加载失败，请重试。')
   const rows = await response.json() as { id: number; role: ChatRole; content: string }[]
   return rows.map(({ id, role, content }) => ({
-    id: `db-${id}`, role, content, conversationId, isComplete: role === 'assistant',
+    id: `db-${id}`, savedMessageId: id, role, content, conversationId, isComplete: role === 'assistant',
   }))
+}
+
+export async function submitNegativeFeedback(userId: string, messageId: number): Promise<void> {
+  const response = await fetch('/api/chat/feedback', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId, message_id: messageId }),
+  })
+  if (!response.ok) throw new Error('反馈提交失败，请重试。')
 }
 
 function readFrame(frame: string): { event: string; data: string } {

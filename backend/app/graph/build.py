@@ -10,6 +10,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from app.core import tracing
 from app.graph.nodes.agent_llm import agent_llm
 from app.graph.nodes.agent_tools import agent_tools
 from app.graph.nodes.chitchat_reply import chitchat_reply
@@ -21,7 +22,7 @@ from app.graph.nodes.fallback_reply import fallback_reply
 from app.graph.nodes.fetch_order import fetch_order
 from app.graph.nodes.retrieve_knowledge import retrieve_knowledge
 from app.graph.nodes.stop_reply import stop_reply
-from app.graph.routing import route_after_agent, route_after_retrieval, route_by_confidence, route_by_intent
+from app.graph.routing import route_after_agent, route_after_classification, route_after_retrieval, route_by_confidence
 from app.graph.state import ConversationState
 from app.tools.registry import ToolSpec
 
@@ -57,8 +58,8 @@ def build_graph(
         # 暂停等待用户选择模拟订单，恢复后取得订单数据。
         ("fetch_order", fetch_order),
 
-        # 判断检索资料是否足够支持回答。
-        ("confidence_check", confidence_check),
+        # 分数达标后，让模型判断召回原文是否够答。
+        ("confidence_check", partial(confidence_check, model=model)),
 
         # 资料不足时固定回复，并记录问题。
         ("fallback_reply", fallback_reply),
@@ -89,10 +90,10 @@ def build_graph(
     # 投诉和人工请求共用按钮回复，闲聊使用固定回复。route_by_intent 返回左侧名称，执行右侧步骤。
     builder.add_conditional_edges(
         "classify_intent",  # 从意图识别节点出发。
-        route_by_intent,  # 根据识别出的意图，决定下一步。
+        route_after_classification,  # 根据意图及订单信息决定下一步。
         {  # 路由返回值与下一节点的对应关系。
             "knowledge": "retrieve_knowledge",
-            "refund_flow": "fetch_order",
+            "fetch_order": "fetch_order",
             "business": "agent_llm",
             "complaint": "complaint_reply",
             "chitchat": "chitchat_reply",
@@ -101,7 +102,10 @@ def build_graph(
 
     # 4. 查到知识后，先判断资料是否足够支持回答。
     # 足够就交给 Agent；不足则由 fallback_reply 说明暂无明确依据，并记录问题。
-    builder.add_edge("fetch_order", "retrieve_knowledge")
+    builder.add_conditional_edges(
+        "fetch_order", lambda state: "end" if state["answer"] else state["route"],
+        {"end": END, "refund_flow": "retrieve_knowledge", "business": "agent_llm"},
+    )
     builder.add_conditional_edges("retrieve_knowledge", route_after_retrieval, {
         "confidence_check": "confidence_check", "agent_llm": "agent_llm",
     })
@@ -135,4 +139,5 @@ def build_graph(
         builder.add_edge(node, END)
 
     # 把上述步骤和连接编译成可运行的流程，返回给调用方。
-    return builder.compile(checkpointer=checkpointer)
+    graph = builder.compile(checkpointer=checkpointer)
+    return graph.with_config(callbacks=[tracing.callback]) if tracing.callback else graph

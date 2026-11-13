@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 
-import { listConversations, readConversation, streamChat, streamResume } from './api/chat'
+import { listConversations, readConversation, streamChat, streamResume, submitNegativeFeedback } from './api/chat'
 import { applyChatEvent } from './api/chat-message'
 import {
   clearConversationId,
@@ -16,6 +16,8 @@ import { AnswerFeedback } from './components/AnswerFeedback'
 import { KnowledgeBasePage } from './components/KnowledgeBasePage'
 import { KnowledgeMiningPage } from './components/KnowledgeMiningPage'
 import { KnowledgeSearchPage } from './components/KnowledgeSearchPage'
+import { KnowledgeReviewPage } from './components/KnowledgeReviewPage'
+import { EvalTrendPage } from './components/EvalTrendPage'
 import { VectorStorePage } from './components/VectorStorePage'
 import { PageNavigation, type Page } from './components/PageNavigation'
 import type { ChatAction, ChatMessage, Citation, ConversationPreview, MockOrder, OrderInterrupt, TicketDraft, TicketInterrupt } from './types/chat'
@@ -41,6 +43,8 @@ function pageFromPath(path: string): Page {
   if (path === '/kb/mining') return 'knowledge-mining'
   if (path === '/kb/vectors') return 'vector-store'
   if (path === '/kb/search') return 'knowledge-search'
+  if (path === '/kb/reviews') return 'knowledge-reviews'
+  if (path === '/kb/eval-runs') return 'eval-trends'
   if (path === '/kb') return 'knowledge'
   return 'chat'
 }
@@ -106,7 +110,7 @@ function App() {
 
   function handleNavigate(nextPage: Page) {
     if (nextPage === page) return
-    const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'knowledge-mining' ? '/kb/mining' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : '/'
+    const path = nextPage === 'knowledge' ? '/kb' : nextPage === 'knowledge-mining' ? '/kb/mining' : nextPage === 'vector-store' ? '/kb/vectors' : nextPage === 'knowledge-search' ? '/kb/search' : nextPage === 'knowledge-reviews' ? '/kb/reviews' : nextPage === 'eval-trends' ? '/kb/eval-runs' : '/'
     setSelectedCitation(null)
     window.history.pushState(null, '', path)
     setPage(nextPage)
@@ -146,12 +150,12 @@ function App() {
     }
   }
 
-  function handleFeedback(messageId: string, feedback: 'up' | 'down') {
-    // 一条完成的回答只接受一次反馈，刷新后不保留。
+  async function handleFeedback(target: ChatMessage, feedback: 'up' | 'down') {
+    if (feedback === 'down' && target.savedMessageId !== undefined) {
+      await submitNegativeFeedback(USER_ID, target.savedMessageId)
+    }
     setMessages((current) => current.map((message) =>
-      message.id === messageId && message.role === 'assistant' && message.isComplete && !message.isError && !message.feedback
-        ? { ...message, feedback }
-        : message,
+      message.id === target.id ? { ...message, feedback } : message,
     ))
   }
 
@@ -331,7 +335,7 @@ function App() {
     <main className="chat-page">
       <div className={`page-workspace${page !== 'chat' ? ' page-workspace--knowledge' : ''}`}>
       <PageNavigation page={page} onNavigate={handleNavigate} />
-      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'knowledge-mining' ? <KnowledgeMiningPage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : <div className="chat-workspace">
+      {page === 'knowledge' ? <KnowledgeBasePage /> : page === 'knowledge-mining' ? <KnowledgeMiningPage /> : page === 'vector-store' ? <VectorStorePage /> : page === 'knowledge-search' ? <KnowledgeSearchPage /> : page === 'knowledge-reviews' ? <KnowledgeReviewPage /> : page === 'eval-trends' ? <EvalTrendPage /> : <div className="chat-workspace">
         <aside className="conversation-sidebar" aria-label="历史会话">
           <h2>历史会话</h2>
           <div className="conversation-list">
@@ -403,7 +407,8 @@ function App() {
                     ))}
                   </div>}
                 {message.role === 'assistant' && message.isComplete && !message.isError && message.content.trim() &&
-                  <AnswerFeedback value={message.feedback} onSelect={(value) => handleFeedback(message.id, value)} />}
+                  <AnswerFeedback value={message.feedback} canDislike={message.savedMessageId !== undefined}
+                    onSelect={(value) => handleFeedback(message, value)} />}
 
               </div>
             </article>
