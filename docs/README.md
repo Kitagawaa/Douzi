@@ -3,6 +3,14 @@
 - `plan/`：功能设计、实现计划与开发过程。
 - `evaluation/`：测试和评测说明、结果报告、门槛比较与验证数据。
 
+## 客服系统架构
+
+![豆子客服系统架构图，包含聊天入口、LangGraph 意图分流、Agent 工具循环和主要依赖](assets/douzi-architecture.png)
+
+选单和 Agent 建单确认会暂停流程，前端提交选择或确认后通过 `POST /api/chat/resume` 继续。Agent 回答或追问、查看订单列表，以及兜底、投诉、闲聊和超限回复都会结束本轮。
+
+[SVG 源图](assets/douzi-architecture.svg) · [图组装](../backend/app/graph/build.py) · [分流规则](../backend/app/graph/routing.py) · [聊天服务](../backend/app/services/chat.py)
+
 ## 功能设计
 
 - [人工意图独立分类](plan/人工意图独立分类.md)：八类意图，人工与投诉分别识别、共用现有模拟按钮回复。
