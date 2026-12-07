@@ -1,0 +1,738 @@
+{
+  "source": "backend/data/evals/rag-comparison.json",
+  "requested": 300,
+  "completed": 300,
+  "comparison": [
+    {
+      "threshold": 0.5,
+      "false_rejections": 57,
+      "false_acceptances": 1,
+      "false_rejections_by_category": {
+        "policy": 5,
+        "product_model": 2,
+        "colloquial": 35,
+        "multi_source": 15
+      },
+      "gated_recall_at_10": 0.7604166666666666,
+      "rejected_cases": [
+        {
+          "case_id": "policy-032",
+          "category": "policy",
+          "question": "超过开票期限的订单还能补开发票吗",
+          "top_score": 0.222361758351326
+        },
+        {
+          "case_id": "policy-041",
+          "category": "policy",
+          "question": "同一笔订单最多能申请几次同款换货",
+          "top_score": 0.4451558589935303
+        },
+        {
+          "case_id": "policy-052",
+          "category": "policy",
+          "question": "摄像头频繁离线该怎么排查",
+          "top_score": 0.052154310047626495
+        },
+        {
+          "case_id": "policy-057",
+          "category": "policy",
+          "question": "想多买一件,能直接改订单里的商品数量吗",
+          "top_score": 0.49658119678497314
+        },
+        {
+          "case_id": "policy-060",
+          "category": "policy",
+          "question": "自己摔坏的还能免费保修吗",
+          "top_score": 0.07974746823310852
+        },
+        {
+          "case_id": "product_model-046",
+          "category": "product_model",
+          "question": "MH-FD30 断电之后靠什么撑着",
+          "top_score": 0.38832229375839233
+        },
+        {
+          "case_id": "product_model-057",
+          "category": "product_model",
+          "question": "两款加热垫的温控方式有什么不一样",
+          "top_score": 0.16826078295707703
+        },
+        {
+          "case_id": "colloquial-001",
+          "category": "colloquial",
+          "question": "东西不想要了还能退不",
+          "top_score": 0.22338174283504486
+        },
+        {
+          "case_id": "colloquial-002",
+          "category": "colloquial",
+          "question": "钱退给我要等到什么时候啊",
+          "top_score": 0.3059566617012024
+        },
+        {
+          "case_id": "colloquial-003",
+          "category": "colloquial",
+          "question": "我想换个新的咋整",
+          "top_score": 0.13636280596256256
+        },
+        {
+          "case_id": "colloquial-004",
+          "category": "colloquial",
+          "question": "今儿下单能不能马上给我发货",
+          "top_score": 0.13275215029716492
+        },
+        {
+          "case_id": "colloquial-005",
+          "category": "colloquial",
+          "question": "那个邮费到底要给多少钱啊",
+          "top_score": 0.38040730357170105
+        },
+        {
+          "case_id": "colloquial-007",
+          "category": "colloquial",
+          "question": "定做的东西不满意能退吗",
+          "top_score": 0.3868045508861542
+        },
+        {
+          "case_id": "colloquial-008",
+          "category": "colloquial",
+          "question": "买了大半年的东西坏了还能保修不",
+          "top_score": 0.1734008640050888
+        },
+        {
+          "case_id": "colloquial-009",
+          "category": "colloquial",
+          "question": "你们处理个问题到底要磨叽几天啊",
+          "top_score": 0.011829569935798645
+        },
+        {
+          "case_id": "colloquial-011",
+          "category": "colloquial",
+          "question": "我用啥付钱都行吗,微信支付宝能刷不",
+          "top_score": 0.06566285341978073
+        },
+        {
+          "case_id": "colloquial-012",
+          "category": "colloquial",
+          "question": "我攒的那些分能当钱花不",
+          "top_score": 0.05461955815553665
+        },
+        {
+          "case_id": "colloquial-013",
+          "category": "colloquial",
+          "question": "我这一单能不能塞张券",
+          "top_score": 0.19581983983516693
+        },
+        {
+          "case_id": "colloquial-014",
+          "category": "colloquial",
+          "question": "我在新疆你们能给送不,要不要多掏钱",
+          "top_score": 0.1654261201620102
+        },
+        {
+          "case_id": "colloquial-018",
+          "category": "colloquial",
+          "question": "想找个真人问问,啥时候有人在",
+          "top_score": 0.0009980500908568501
+        },
+        {
+          "case_id": "colloquial-019",
+          "category": "colloquial",
+          "question": "东西在路上磕坏了我该找谁",
+          "top_score": 0.013048548251390457
+        },
+        {
+          "case_id": "colloquial-021",
+          "category": "colloquial",
+          "question": "我攒的分退货了是不是要被扣回去",
+          "top_score": 0.2271004170179367
+        },
+        {
+          "case_id": "colloquial-023",
+          "category": "colloquial",
+          "question": "我在西藏是不是得多掏邮费",
+          "top_score": 0.09992071986198425
+        },
+        {
+          "case_id": "colloquial-025",
+          "category": "colloquial",
+          "question": "能给我开公司能抵扣的那种票不",
+          "top_score": 0.23122726380825043
+        },
+        {
+          "case_id": "colloquial-026",
+          "category": "colloquial",
+          "question": "办金卡到底有啥好处啊",
+          "top_score": 0.1592814326286316
+        },
+        {
+          "case_id": "colloquial-027",
+          "category": "colloquial",
+          "question": "这个月免邮的次数没用完下个月还能用不",
+          "top_score": 0.35924580693244934
+        },
+        {
+          "case_id": "colloquial-028",
+          "category": "colloquial",
+          "question": "机器坏了我往哪儿寄修啊",
+          "top_score": 0.4245494604110718
+        },
+        {
+          "case_id": "colloquial-029",
+          "category": "colloquial",
+          "question": "现在没货了,到货能不能吱我一声",
+          "top_score": 0.1920505166053772
+        },
+        {
+          "case_id": "colloquial-031",
+          "category": "colloquial",
+          "question": "我想换个别的颜色行不行啊",
+          "top_score": 0.043493449687957764
+        },
+        {
+          "case_id": "colloquial-032",
+          "category": "colloquial",
+          "question": "定金交了不想要了能给我退吗",
+          "top_score": 0.45010998845100403
+        },
+        {
+          "case_id": "colloquial-034",
+          "category": "colloquial",
+          "question": "你们发错货了,我寄回去的邮费谁出",
+          "top_score": 0.3579356372356415
+        },
+        {
+          "case_id": "colloquial-035",
+          "category": "colloquial",
+          "question": "喂食那玩意儿老堵着不下粮咋办",
+          "top_score": 0.10054384917020798
+        },
+        {
+          "case_id": "colloquial-036",
+          "category": "colloquial",
+          "question": "监控老掉线,是不是我家网的问题",
+          "top_score": 0.017324674874544144
+        },
+        {
+          "case_id": "colloquial-037",
+          "category": "colloquial",
+          "question": "喝水那机器多久得洗一回",
+          "top_score": 0.45426949858665466
+        },
+        {
+          "case_id": "colloquial-041",
+          "category": "colloquial",
+          "question": "加热垫会不会烧起来,有没有保护",
+          "top_score": 0.3699670732021332
+        },
+        {
+          "case_id": "colloquial-042",
+          "category": "colloquial",
+          "question": "那个猫架子结实不,一层能压多少斤",
+          "top_score": 0.3465938866138458
+        },
+        {
+          "case_id": "colloquial-043",
+          "category": "colloquial",
+          "question": "摄像头能插卡不,多大的能认",
+          "top_score": 0.06600819528102875
+        },
+        {
+          "case_id": "colloquial-049",
+          "category": "colloquial",
+          "question": "能转一圈的那个监控是多少画质",
+          "top_score": 0.08020596951246262
+        },
+        {
+          "case_id": "colloquial-050",
+          "category": "colloquial",
+          "question": "退回去的邮费是我出还是你们出",
+          "top_score": 0.2237309366464615
+        },
+        {
+          "case_id": "colloquial-051",
+          "category": "colloquial",
+          "question": "会员等级是看总共花了多少还是看一年花多少",
+          "top_score": 0.10745394229888916
+        },
+        {
+          "case_id": "colloquial-052",
+          "category": "colloquial",
+          "question": "买够多少才不要邮费来着",
+          "top_score": 0.11262501776218414
+        },
+        {
+          "case_id": "colloquial-055",
+          "category": "colloquial",
+          "question": "恒温不分档那款加热垫能一直插着吗",
+          "top_score": 0.3207109272480011
+        },
+        {
+          "case_id": "multi_source-006",
+          "category": "multi_source",
+          "question": "猫砂盆一直报错我自己能修吗,修不好走维修要等几天",
+          "top_score": 0.3824020028114319
+        },
+        {
+          "case_id": "multi_source-010",
+          "category": "multi_source",
+          "question": "积分怎么攒,攒到了又能换点什么",
+          "top_score": 0.46185430884361267
+        },
+        {
+          "case_id": "multi_source-012",
+          "category": "multi_source",
+          "question": "东西签收发现压坏了,怎么处理,运费谁出",
+          "top_score": 0.3587190806865692
+        },
+        {
+          "case_id": "multi_source-016",
+          "category": "multi_source",
+          "question": "金卡到底要花多少钱才能升,升了运费上有什么实惠",
+          "top_score": 0.414559930562973
+        },
+        {
+          "case_id": "multi_source-017",
+          "category": "multi_source",
+          "question": "我要开公司能抵扣的票,需要准备什么,多久开出来",
+          "top_score": 0.09904281795024872
+        },
+        {
+          "case_id": "multi_source-021",
+          "category": "multi_source",
+          "question": "喂食器我想能远程看着喂,两款怎么选,粮桶差多少",
+          "top_score": 0.3034643530845642
+        },
+        {
+          "case_id": "multi_source-022",
+          "category": "multi_source",
+          "question": "摄像头能存卡吗,断网了还能用吗,需要什么网络",
+          "top_score": 0.04833457991480827
+        },
+        {
+          "case_id": "multi_source-024",
+          "category": "multi_source",
+          "question": "我要退款,在哪申请,多久到账",
+          "top_score": 0.44975653290748596
+        },
+        {
+          "case_id": "multi_source-025",
+          "category": "multi_source",
+          "question": "能用信用卡付吗,付款一直失败要转人工的话在哪找入口",
+          "top_score": 0.029375888407230377
+        },
+        {
+          "case_id": "multi_source-030",
+          "category": "multi_source",
+          "question": "我要投诉,多久有人响应,转人工的入口在哪",
+          "top_score": 0.04316993057727814
+        },
+        {
+          "case_id": "multi_source-034",
+          "category": "multi_source",
+          "question": "退货了积分会不会扣回去,等级会掉吗",
+          "top_score": 0.4881245493888855
+        },
+        {
+          "case_id": "multi_source-043",
+          "category": "multi_source",
+          "question": "物流一直不动多久有人处理,想转人工的话服务时间是几点到几点",
+          "top_score": 0.030992377549409866
+        },
+        {
+          "case_id": "multi_source-049",
+          "category": "multi_source",
+          "question": "下单支付方式有哪些,支付完多久发货",
+          "top_score": 0.37595853209495544
+        },
+        {
+          "case_id": "multi_source-057",
+          "category": "multi_source",
+          "question": "喵银和喵金分别要年消费多少,生日礼有什么不一样",
+          "top_score": 0.22085219621658325
+        },
+        {
+          "case_id": "multi_source-060",
+          "category": "multi_source",
+          "question": "客服几点上班,联系不上的时候投诉多久响应",
+          "top_score": 0.024732666090130806
+        }
+      ],
+      "false_accepted_cases": [
+        {
+          "case_id": "unanswerable-030",
+          "category": "unanswerable",
+          "question": "MH-LP999 的猫砂容量是多少",
+          "top_score": 0.8815472722053528
+        }
+      ],
+      "recovered_cases": []
+    },
+    {
+      "threshold": 0.3,
+      "false_rejections": 35,
+      "false_acceptances": 1,
+      "false_rejections_by_category": {
+        "policy": 3,
+        "product_model": 1,
+        "colloquial": 24,
+        "multi_source": 7
+      },
+      "gated_recall_at_10": 0.8520833333333333,
+      "rejected_cases": [
+        {
+          "case_id": "policy-032",
+          "category": "policy",
+          "question": "超过开票期限的订单还能补开发票吗",
+          "top_score": 0.222361758351326
+        },
+        {
+          "case_id": "policy-052",
+          "category": "policy",
+          "question": "摄像头频繁离线该怎么排查",
+          "top_score": 0.052154310047626495
+        },
+        {
+          "case_id": "policy-060",
+          "category": "policy",
+          "question": "自己摔坏的还能免费保修吗",
+          "top_score": 0.07974746823310852
+        },
+        {
+          "case_id": "product_model-057",
+          "category": "product_model",
+          "question": "两款加热垫的温控方式有什么不一样",
+          "top_score": 0.16826078295707703
+        },
+        {
+          "case_id": "colloquial-001",
+          "category": "colloquial",
+          "question": "东西不想要了还能退不",
+          "top_score": 0.22338174283504486
+        },
+        {
+          "case_id": "colloquial-003",
+          "category": "colloquial",
+          "question": "我想换个新的咋整",
+          "top_score": 0.13636280596256256
+        },
+        {
+          "case_id": "colloquial-004",
+          "category": "colloquial",
+          "question": "今儿下单能不能马上给我发货",
+          "top_score": 0.13275215029716492
+        },
+        {
+          "case_id": "colloquial-008",
+          "category": "colloquial",
+          "question": "买了大半年的东西坏了还能保修不",
+          "top_score": 0.1734008640050888
+        },
+        {
+          "case_id": "colloquial-009",
+          "category": "colloquial",
+          "question": "你们处理个问题到底要磨叽几天啊",
+          "top_score": 0.011829569935798645
+        },
+        {
+          "case_id": "colloquial-011",
+          "category": "colloquial",
+          "question": "我用啥付钱都行吗,微信支付宝能刷不",
+          "top_score": 0.06566285341978073
+        },
+        {
+          "case_id": "colloquial-012",
+          "category": "colloquial",
+          "question": "我攒的那些分能当钱花不",
+          "top_score": 0.05461955815553665
+        },
+        {
+          "case_id": "colloquial-013",
+          "category": "colloquial",
+          "question": "我这一单能不能塞张券",
+          "top_score": 0.19581983983516693
+        },
+        {
+          "case_id": "colloquial-014",
+          "category": "colloquial",
+          "question": "我在新疆你们能给送不,要不要多掏钱",
+          "top_score": 0.1654261201620102
+        },
+        {
+          "case_id": "colloquial-018",
+          "category": "colloquial",
+          "question": "想找个真人问问,啥时候有人在",
+          "top_score": 0.0009980500908568501
+        },
+        {
+          "case_id": "colloquial-019",
+          "category": "colloquial",
+          "question": "东西在路上磕坏了我该找谁",
+          "top_score": 0.013048548251390457
+        },
+        {
+          "case_id": "colloquial-021",
+          "category": "colloquial",
+          "question": "我攒的分退货了是不是要被扣回去",
+          "top_score": 0.2271004170179367
+        },
+        {
+          "case_id": "colloquial-023",
+          "category": "colloquial",
+          "question": "我在西藏是不是得多掏邮费",
+          "top_score": 0.09992071986198425
+        },
+        {
+          "case_id": "colloquial-025",
+          "category": "colloquial",
+          "question": "能给我开公司能抵扣的那种票不",
+          "top_score": 0.23122726380825043
+        },
+        {
+          "case_id": "colloquial-026",
+          "category": "colloquial",
+          "question": "办金卡到底有啥好处啊",
+          "top_score": 0.1592814326286316
+        },
+        {
+          "case_id": "colloquial-029",
+          "category": "colloquial",
+          "question": "现在没货了,到货能不能吱我一声",
+          "top_score": 0.1920505166053772
+        },
+        {
+          "case_id": "colloquial-031",
+          "category": "colloquial",
+          "question": "我想换个别的颜色行不行啊",
+          "top_score": 0.043493449687957764
+        },
+        {
+          "case_id": "colloquial-035",
+          "category": "colloquial",
+          "question": "喂食那玩意儿老堵着不下粮咋办",
+          "top_score": 0.10054384917020798
+        },
+        {
+          "case_id": "colloquial-036",
+          "category": "colloquial",
+          "question": "监控老掉线,是不是我家网的问题",
+          "top_score": 0.017324674874544144
+        },
+        {
+          "case_id": "colloquial-043",
+          "category": "colloquial",
+          "question": "摄像头能插卡不,多大的能认",
+          "top_score": 0.06600819528102875
+        },
+        {
+          "case_id": "colloquial-049",
+          "category": "colloquial",
+          "question": "能转一圈的那个监控是多少画质",
+          "top_score": 0.08020596951246262
+        },
+        {
+          "case_id": "colloquial-050",
+          "category": "colloquial",
+          "question": "退回去的邮费是我出还是你们出",
+          "top_score": 0.2237309366464615
+        },
+        {
+          "case_id": "colloquial-051",
+          "category": "colloquial",
+          "question": "会员等级是看总共花了多少还是看一年花多少",
+          "top_score": 0.10745394229888916
+        },
+        {
+          "case_id": "colloquial-052",
+          "category": "colloquial",
+          "question": "买够多少才不要邮费来着",
+          "top_score": 0.11262501776218414
+        },
+        {
+          "case_id": "multi_source-017",
+          "category": "multi_source",
+          "question": "我要开公司能抵扣的票,需要准备什么,多久开出来",
+          "top_score": 0.09904281795024872
+        },
+        {
+          "case_id": "multi_source-022",
+          "category": "multi_source",
+          "question": "摄像头能存卡吗,断网了还能用吗,需要什么网络",
+          "top_score": 0.04833457991480827
+        },
+        {
+          "case_id": "multi_source-025",
+          "category": "multi_source",
+          "question": "能用信用卡付吗,付款一直失败要转人工的话在哪找入口",
+          "top_score": 0.029375888407230377
+        },
+        {
+          "case_id": "multi_source-030",
+          "category": "multi_source",
+          "question": "我要投诉,多久有人响应,转人工的入口在哪",
+          "top_score": 0.04316993057727814
+        },
+        {
+          "case_id": "multi_source-043",
+          "category": "multi_source",
+          "question": "物流一直不动多久有人处理,想转人工的话服务时间是几点到几点",
+          "top_score": 0.030992377549409866
+        },
+        {
+          "case_id": "multi_source-057",
+          "category": "multi_source",
+          "question": "喵银和喵金分别要年消费多少,生日礼有什么不一样",
+          "top_score": 0.22085219621658325
+        },
+        {
+          "case_id": "multi_source-060",
+          "category": "multi_source",
+          "question": "客服几点上班,联系不上的时候投诉多久响应",
+          "top_score": 0.024732666090130806
+        }
+      ],
+      "false_accepted_cases": [
+        {
+          "case_id": "unanswerable-030",
+          "category": "unanswerable",
+          "question": "MH-LP999 的猫砂容量是多少",
+          "top_score": 0.8815472722053528
+        }
+      ],
+      "recovered_cases": [
+        {
+          "case_id": "policy-041",
+          "category": "policy",
+          "question": "同一笔订单最多能申请几次同款换货",
+          "top_score": 0.4451558589935303
+        },
+        {
+          "case_id": "policy-057",
+          "category": "policy",
+          "question": "想多买一件,能直接改订单里的商品数量吗",
+          "top_score": 0.49658119678497314
+        },
+        {
+          "case_id": "product_model-046",
+          "category": "product_model",
+          "question": "MH-FD30 断电之后靠什么撑着",
+          "top_score": 0.38832229375839233
+        },
+        {
+          "case_id": "colloquial-002",
+          "category": "colloquial",
+          "question": "钱退给我要等到什么时候啊",
+          "top_score": 0.3059566617012024
+        },
+        {
+          "case_id": "colloquial-005",
+          "category": "colloquial",
+          "question": "那个邮费到底要给多少钱啊",
+          "top_score": 0.38040730357170105
+        },
+        {
+          "case_id": "colloquial-007",
+          "category": "colloquial",
+          "question": "定做的东西不满意能退吗",
+          "top_score": 0.3868045508861542
+        },
+        {
+          "case_id": "colloquial-027",
+          "category": "colloquial",
+          "question": "这个月免邮的次数没用完下个月还能用不",
+          "top_score": 0.35924580693244934
+        },
+        {
+          "case_id": "colloquial-028",
+          "category": "colloquial",
+          "question": "机器坏了我往哪儿寄修啊",
+          "top_score": 0.4245494604110718
+        },
+        {
+          "case_id": "colloquial-032",
+          "category": "colloquial",
+          "question": "定金交了不想要了能给我退吗",
+          "top_score": 0.45010998845100403
+        },
+        {
+          "case_id": "colloquial-034",
+          "category": "colloquial",
+          "question": "你们发错货了,我寄回去的邮费谁出",
+          "top_score": 0.3579356372356415
+        },
+        {
+          "case_id": "colloquial-037",
+          "category": "colloquial",
+          "question": "喝水那机器多久得洗一回",
+          "top_score": 0.45426949858665466
+        },
+        {
+          "case_id": "colloquial-041",
+          "category": "colloquial",
+          "question": "加热垫会不会烧起来,有没有保护",
+          "top_score": 0.3699670732021332
+        },
+        {
+          "case_id": "colloquial-042",
+          "category": "colloquial",
+          "question": "那个猫架子结实不,一层能压多少斤",
+          "top_score": 0.3465938866138458
+        },
+        {
+          "case_id": "colloquial-055",
+          "category": "colloquial",
+          "question": "恒温不分档那款加热垫能一直插着吗",
+          "top_score": 0.3207109272480011
+        },
+        {
+          "case_id": "multi_source-006",
+          "category": "multi_source",
+          "question": "猫砂盆一直报错我自己能修吗,修不好走维修要等几天",
+          "top_score": 0.3824020028114319
+        },
+        {
+          "case_id": "multi_source-010",
+          "category": "multi_source",
+          "question": "积分怎么攒,攒到了又能换点什么",
+          "top_score": 0.46185430884361267
+        },
+        {
+          "case_id": "multi_source-012",
+          "category": "multi_source",
+          "question": "东西签收发现压坏了,怎么处理,运费谁出",
+          "top_score": 0.3587190806865692
+        },
+        {
+          "case_id": "multi_source-016",
+          "category": "multi_source",
+          "question": "金卡到底要花多少钱才能升,升了运费上有什么实惠",
+          "top_score": 0.414559930562973
+        },
+        {
+          "case_id": "multi_source-021",
+          "category": "multi_source",
+          "question": "喂食器我想能远程看着喂,两款怎么选,粮桶差多少",
+          "top_score": 0.3034643530845642
+        },
+        {
+          "case_id": "multi_source-024",
+          "category": "multi_source",
+          "question": "我要退款,在哪申请,多久到账",
+          "top_score": 0.44975653290748596
+        },
+        {
+          "case_id": "multi_source-034",
+          "category": "multi_source",
+          "question": "退货了积分会不会扣回去,等级会掉吗",
+          "top_score": 0.4881245493888855
+        },
+        {
+          "case_id": "multi_source-049",
+          "category": "multi_source",
+          "question": "下单支付方式有哪些,支付完多久发货",
+          "top_score": 0.37595853209495544
+        }
+      ]
+    }
+  ]
+}

@@ -7,6 +7,7 @@ from app.db.models import Conversation, Message, Ticket
 def test_metadata_contains_business_and_knowledge_tables() -> None:
     assert set(Base.metadata.tables) == {
         "conversations", "messages", "tickets", "knowledge_chunks", "qa_extraction_staging",
+        "low_confidence_questions", "review_queue", "conversation_summaries", "tool_audit_logs", "eval_runs",
     }
 
 

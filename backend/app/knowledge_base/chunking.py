@@ -31,8 +31,8 @@ def recursive_split(text: str, chunk_size: int) -> list[str]:
 
 def apply_sentence_overlap(chunks: list[str], overlap: int) -> list[str]:
     """把上一块结尾的完整句子放到下一块开头。"""
-    if not chunks:
-        return []
+    if not chunks or overlap <= 0:
+        return list(chunks)
     result = [chunks[0]]
     for previous, current in zip(chunks, chunks[1:]):
         sentences = SENTENCES.findall(previous)
@@ -48,14 +48,50 @@ def apply_sentence_overlap(chunks: list[str], overlap: int) -> list[str]:
 def is_table_block(text: str) -> bool:
     """识别带表头与分隔行的 Markdown 表格。"""
     lines = text.splitlines()
-    return any(
-        line.lstrip().startswith("|")
+    return any(_is_table_header(lines, index) for index in range(len(lines) - 1))
+
+
+def _is_table_header(lines: list[str], index: int) -> bool:
+    return (
+        index + 1 < len(lines)
+        and lines[index].lstrip().startswith("|")
         and "-" in lines[index + 1]
         and re.fullmatch(r"[\s|:-]+", lines[index + 1]) is not None
-        for index, line in enumerate(lines[:-1])
     )
 
 
 def split_table_rows(table_md: str, max_rows: int) -> list[str]:
-    """TODO：仅当表格过长时按行拆分，并在每块保留表头。"""
-    raise NotImplementedError("表格按行拆分尚未实现")
+    """表格按数据行分组并复制表头；表格周围的正文单独返回，保持原顺序。"""
+    if max_rows <= 0:
+        raise ValueError("max_rows 必须大于 0")
+
+    lines = table_md.splitlines()
+    pieces: list[str] = []
+    index = 0
+    prose_start = 0
+    while index < len(lines):
+        if not _is_table_header(lines, index):
+            index += 1
+            continue
+
+        prose = "\n".join(lines[prose_start:index]).strip()
+        if prose:
+            pieces.append(prose)
+        header = lines[index:index + 2]
+        index += 2
+        row_start = index
+        # 空行、普通正文或下一张表的表头都结束当前表格。
+        while (index < len(lines) and lines[index].lstrip().startswith("|")
+               and not _is_table_header(lines, index)):
+            index += 1
+        rows = lines[row_start:index]
+        if not rows:
+            pieces.append("\n".join(header).strip())
+        for start in range(0, len(rows), max_rows):
+            pieces.append("\n".join(header + rows[start:start + max_rows]).strip())
+        prose_start = index
+
+    prose = "\n".join(lines[prose_start:]).strip()
+    if prose:
+        pieces.append(prose)
+    return pieces

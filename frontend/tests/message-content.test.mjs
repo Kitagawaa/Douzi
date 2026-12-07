@@ -19,3 +19,25 @@ test('does not render raw HTML or executable links', () => {
   }))
   assert.doesNotMatch(html, /<script|javascript:/)
 })
+
+const sources = [1, 2].map((n) => ({
+  n, chunk_id: n, source_file: '来源.md', section_path: `章节${n}`, question: '问题', answer: '原文',
+}))
+
+test('makes only known complete citations interactive, including adjacent and repeated ones', () => {
+  const html = renderToStaticMarkup(createElement(MessageContent, {
+    content: '正文[1][2]，再次[1]，无效[99]，未完成[1', citations: sources, onCitation: () => {},
+  }))
+  assert.equal((html.match(/class="citation-marker"/g) ?? []).length, 3)
+  assert.match(html, /无效\[99\]，未完成\[1/)
+})
+
+test('keeps code, existing links and images out of citation decoration', () => {
+  const html = renderToStaticMarkup(createElement(MessageContent, {
+    content: '`示例[1]`\n\n```text\n代码[1]\n```\n\n[链接[1]](https://example.com)\n\n![图片[1]](https://example.com/a.png)',
+    citations: sources, onCitation: () => {},
+  }))
+  assert.doesNotMatch(html, /citation-marker/)
+  assert.match(html, /<code>示例\[1\]<\/code>/)
+  assert.match(html, /href="https:\/\/example.com"/)
+})
